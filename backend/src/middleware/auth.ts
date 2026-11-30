@@ -27,6 +27,19 @@ export const requireAuth = async (req: Request, _res: Response, next: NextFuncti
     }
 };
 
+// Identifies the caller when a valid token is sent, but never rejects: public endpoints use it to tailor the response.
+export const optionalAuth = async (req: Request, res: Response, next: NextFunction) => {
+    if (!req.headers.authorization) return next();
+    try {
+        await requireAuth(req, res, (err?: unknown) => {
+            if (err) req.user = undefined;
+        });
+    } catch {
+        req.user = undefined;
+    }
+    next();
+};
+
 export const requireRole = (role: UserRole) => (req: Request, _res: Response, next: NextFunction) => {
     if (!req.user) return next(unauthorized());
     if (req.user.role !== role) return next(forbidden());

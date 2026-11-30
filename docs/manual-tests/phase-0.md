@@ -11,7 +11,7 @@ Build-time evidence (2026-11-18, AI-assisted run, not yet signed off by a dev): 
 | A-01 | `POST /requests`, `POST /resources`, `GET /users/me/requests`, `GET /disputes` with no token | 401 each | [ ] |
 | A-02 | Same calls with `Authorization: Bearer garbage` | 401 | [ ] |
 | A-03 | `POST /auth/register` with empty name / bad email / 1-char password | 400 with `details` | [ ] |
-| A-04 | `GET /resources/nearby?lat=abc&lng=1` | 400 | [ ] |
+| A-04 | `GET /discovery/nearby?lat=abc&lng=1` | 400 | [ ] |
 | A-05 | Register / login / list requests / list disputes / chat responses | No `password_hash` and no `location` of users anywhere | [ ] |
 | A-06 | BOB calls `accept`, `pay`, `return`, `review-return`, `messages` on a request between ADMIN and TEST | 403 each | [ ] |
 | A-07 | Requester calls `accept`; owner calls `pay` | 403 | [ ] |

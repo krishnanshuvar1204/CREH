@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { env } from "../config/env";
-import { requireAdmin, requireAuth, requireVerified } from "../middleware/auth";
+import { optionalAuth, requireAdmin, requireAuth, requireVerified } from "../middleware/auth";
 import { loginLimiter, refreshLimiter, registerLimiter, verifyLimiter } from "../middleware/rateLimit";
 import { validate } from "../middleware/validate";
 import * as schemas from "../schemas";
@@ -11,7 +11,6 @@ import {
     createResource,
     deleteResource,
     getMyResources,
-    getNearbyResources,
     getResource,
     getResourceOptions,
     removeImage,
@@ -29,6 +28,7 @@ import {
     resolveDispute,
     returnResource,
 } from "../controllers/RequestController";
+import { getNearby } from "../controllers/DiscoveryController";
 import { addReview, getUserReviews } from "../controllers/ReviewController";
 import { getMessages, sendMessage } from "../controllers/ChatController";
 
@@ -46,11 +46,13 @@ router.post("/auth/logout", validate(schemas.logoutSchema), logout);
 router.post("/auth/verify", requireAuth, verifyLimiter, validate(schemas.verifyEmailSchema), verifyEmail);
 router.post("/auth/verify/resend", requireAuth, verifyLimiter, resendVerification);
 
+// ---- Discovery (public) ----
+router.get("/discovery/nearby", validate(schemas.discoveryQuerySchema, "query"), getNearby);
+
 // ---- Resources ----
-router.get("/resources/nearby", validate(schemas.nearbyQuerySchema, "query"), getNearbyResources);
 router.get("/resources/options", getResourceOptions);
 router.post("/resources", requireAuth, requireVerified, validate(schemas.createResourceSchema), createResource);
-router.get("/resources/:resourceId", resourceIdParams, getResource);
+router.get("/resources/:resourceId", optionalAuth, resourceIdParams, getResource);
 router.patch(
     "/resources/:resourceId",
     requireAuth,

@@ -7,6 +7,7 @@
     "dev": "ts-node-dev src/index.ts",
     "start": "ts-node src/index.ts",
     "seed": "ts-node src/seed.ts",
+    "seed:discovery": "ts-node src/seedDiscovery.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "lint": "tsc --noEmit",

@@ -3,6 +3,7 @@ import { Request, RequestStatus } from "../entity/Request";
 import { Resource, ResourceAvailability } from "../entity/Resource";
 import { Dispute } from "../entity/Dispute";
 import { User, UserRole } from "../entity/User";
+import { withObfuscatedLocation } from "../lib/geo";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors";
 
 const requests = () => AppDataSource.getRepository(Request);
@@ -135,13 +136,22 @@ export const resolveDispute = async (disputeId: number, refundRequester: boolean
     });
 };
 
-export const listForUser = (userId: number) =>
-    requests().find({
+// Exact pickup location is revealed to the borrower only once the owner has approved (P3-03).
+const LOCATION_HIDDEN: RequestStatus[] = [RequestStatus.PENDING, RequestStatus.REJECTED];
+
+export const listForUser = async (userId: number) => {
+    const rows = await requests().find({
         where: [{ requester: { id: userId } }, { resource: { owner: { id: userId } } }],
         relations: ["resource", "resource.owner", "requester"],
         withDeleted: true, // history keeps showing items their owner later removed
         order: { created_at: "DESC" },
     });
+    return rows.map((r) =>
+        r.resource.owner.id !== userId && LOCATION_HIDDEN.includes(r.status)
+            ? { ...r, resource: withObfuscatedLocation(r.resource) }
+            : r
+    );
+};
 
 export const listDisputes = () =>
     AppDataSource.getRepository(Dispute).find({

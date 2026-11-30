@@ -15,6 +15,9 @@ const isOutage = (err: unknown) => {
   return !err.response || err.response.status >= 500;
 };
 
+const isEmptyResult = (d: unknown) =>
+  Array.isArray(d) ? d.length === 0 : Array.isArray((d as { items?: unknown })?.items) && (d as { items: unknown[] }).items.length === 0;
+
 export async function withMockFallback<T>(
   fetcher: () => Promise<T>,
   mock: T | (() => T),
@@ -24,7 +27,7 @@ export async function withMockFallback<T>(
   try {
     const data = await fetcher();
     // Dev-only convenience: an empty result set shows demo pins so the UI is never blank while developing.
-    if (opts.fallbackOnEmpty && MOCK_FALLBACK_ENABLED && import.meta.env.DEV && Array.isArray(data) && data.length === 0) {
+    if (opts.fallbackOnEmpty && MOCK_FALLBACK_ENABLED && import.meta.env.DEV && isEmptyResult(data)) {
       return { data: makeMock(), isMock: true };
     }
     return { data, isMock: false };

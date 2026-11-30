@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ResourceCategory, ResourceType, SHARING_RADII_M } from "../entity/Resource";
+import { ResourceAvailability, ResourceCategory, ResourceType, SHARING_RADII_M } from "../entity/Resource";
 
 const id = z.coerce.number().int().positive();
 const imageData = z.string().max(12 * 1024 * 1024);
@@ -67,11 +67,30 @@ const radiusM = z.coerce
 const lngLat = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
 const duration = z.coerce.number().int().min(1).max(365);
 
-export const nearbyQuerySchema = z.object({
+// Repeated (`?category=a&category=b`) or comma separated (`?category=a,b`) values both work.
+const listParam = <T extends z.ZodType>(item: T) =>
+    z.preprocess(
+        (v) =>
+            v === undefined || v === ""
+                ? undefined
+                : (Array.isArray(v) ? v : [v]).flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean),
+        z.array(item).min(1).max(10).optional()
+    );
+
+// GET /discovery/nearby (FR-C-1..4). Radius is metres from the fixed set; paused (UNAVAILABLE) items are never listed.
+export const discoveryQuerySchema = z.object({
     lat: z.coerce.number().min(-90).max(90),
     lng: z.coerce.number().min(-180).max(180),
-    radiusKm: z.coerce.number().min(0.1).max(100).default(5),
-    category: category.optional(),
+    radius_m: z.coerce
+        .number()
+        .refine((v) => (SHARING_RADII_M as readonly number[]).includes(v), "Radius must be 500, 1000, 2000 or 5000 metres")
+        .default(5000),
+    category: listParam(category),
+    availability: listParam(z.enum([ResourceAvailability.AVAILABLE, ResourceAvailability.RESERVED, ResourceAvailability.BORROWED]))
+        .transform((v) => v ?? [ResourceAvailability.AVAILABLE]),
+    sort: z.enum(["distance", "recent"]).default("distance"),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    offset: z.coerce.number().int().min(0).max(10000).default(0),
 });
 
 export const createResourceSchema = z.object({

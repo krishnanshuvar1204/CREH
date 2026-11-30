@@ -11,6 +11,7 @@ import {
 import { Request, RequestStatus } from "../entity/Request";
 import { User } from "../entity/User";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors";
+import { withObfuscatedLocation } from "../lib/geo";
 import { imageStorage } from "./imageStorage";
 
 const resources = () => AppDataSource.getRepository(Resource);
@@ -18,33 +19,6 @@ const resources = () => AppDataSource.getRepository(Resource);
 // Public owner fields only (never email, hash, or home location).
 const withPublicOwner = (qb: ReturnType<ReturnType<typeof resources>["createQueryBuilder"]>) =>
     qb.leftJoin("resource.owner", "owner").addSelect(["owner.id", "owner.name", "owner.reputation_score"]);
-
-export interface NearbyParams {
-    lat: number;
-    lng: number;
-    radiusKm: number;
-    category?: ResourceCategory;
-}
-
-export const findNearby = async ({ lat, lng, radiusKm, category }: NearbyParams) => {
-    const origin = JSON.stringify({ type: "Point", coordinates: [lng, lat] }); // GeoJSON order: [lng, lat]
-    const originGeog = "ST_SetSRID(ST_GeomFromGeoJSON(:origin), 4326)::geography";
-
-    // Soft-deleted rows are excluded automatically (DeleteDateColumn).
-    const query = withPublicOwner(resources().createQueryBuilder("resource"))
-        .where("resource.availability = :availability", { availability: ResourceAvailability.AVAILABLE })
-        // Radius search (metres) via PostGIS geography.
-        .andWhere(`ST_DWithin(resource.location::geography, ${originGeog}, :searchRadiusMeters)`, {
-            origin,
-            searchRadiusMeters: radiusKm * 1000,
-        })
-        // The owner's own sharing radius must also cover the searcher.
-        .andWhere(`ST_Distance(resource.location::geography, ${originGeog}) <= resource.sharing_radius_m`)
-        .orderBy(`ST_Distance(resource.location::geography, ${originGeog})`, "ASC");
-
-    if (category) query.andWhere("resource.category = :category", { category });
-    return query.getMany();
-};
 
 export interface CreateResourceInput {
     title: string;
@@ -73,12 +47,21 @@ export const createResource = async (ownerId: number, input: CreateResourceInput
 export const listByOwner = (ownerId: number) =>
     resources().find({ where: { owner: { id: ownerId } }, order: { created_at: "DESC" } });
 
-export const getById = async (id: number) => {
+// Owner-facing read: exact location. Used internally after mutations (the caller is the owner).
+const loadPublic = async (id: number) => {
     const resource = await withPublicOwner(resources().createQueryBuilder("resource"))
         .where("resource.id = :id", { id })
         .getOne();
     if (!resource) throw notFound("Resource not found");
     return resource;
+};
+
+export const getById = loadPublic;
+
+// Public read: everyone except the owner gets an obfuscated pin (P3-03).
+export const getForViewer = async (id: number, viewerId?: number) => {
+    const resource = await loadPublic(id);
+    return viewerId !== undefined && resource.owner?.id === viewerId ? resource : withObfuscatedLocation(resource);
 };
 
 // Loads a live resource and checks the caller owns it.

@@ -16,6 +16,14 @@ export const categoryLabel = (value?: string) => CATEGORIES.find((c) => c.value 
 export const RADII_M = [500, 1000, 2000, 5000] as const;
 export const radiusLabel = (m: number) => (m < 1000 ? `${m} m` : `${m / 1000} km`);
 
+export const DISCOVERY_AVAILABILITY: { value: "AVAILABLE" | "RESERVED" | "BORROWED"; label: string }[] = [
+  { value: "AVAILABLE", label: "Available" },
+  { value: "RESERVED", label: "Reserved" },
+  { value: "BORROWED", label: "Borrowed" },
+];
+
+export const formatDistanceM = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
+
 export const MAX_IMAGES = 5;
 
 // Image URLs are either absolute (CDN) or a path served by the API (/uploads/...).

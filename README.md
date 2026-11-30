@@ -52,16 +52,17 @@ New registrations must verify their email before listing items or sending reques
 | backend | `npm run migration:run` / `migration:revert` | Apply / roll back migrations |
 | backend | `npm run migration:generate -- src/migration/Name` | Generate a migration from entity changes |
 | backend | `npm run seed` | Insert sample data |
+| backend | `npm run seed:discovery [lat lng]` | Add `[P3]` listings at known distances for discovery checks |
 | frontend | `npm run dev` / `build` / `lint` | Dev server, production build, oxlint |
 
 ## API overview
-All routes are under `/api`. Everything except register, login, refresh, logout, nearby search and a user's public reviews requires `Authorization: Bearer <token>`. Identity always comes from the token, never from the request body.
+All routes are under `/api`. Everything except register, login, refresh, logout, discovery search, public item pages and a user's public reviews requires `Authorization: Bearer <token>`. Identity always comes from the token, never from the request body.
 
 | Area | Endpoints |
 |---|---|
 | Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/verify`, `POST /auth/verify/resend` |
 | Users | `GET/PATCH /users/me`, `PUT /users/me/location`, `POST /users/me/verify-community` |
-| Resources | `GET /resources/nearby?lat&lng&radiusKm&category`, `POST /resources`, `GET /users/me/resources` |
+| Resources | `GET /discovery/nearby?lat&lng&radius_m&category&availability&sort&limit&offset`, `POST /resources`, `GET /users/me/resources` |
 | Requests | `POST /requests`, `GET /users/me/requests`, `POST /requests/:id/{accept,pay,return,review-return}` |
 | Chat | `GET/POST /requests/:id/messages` (participants; admins only for disputed exchanges) |
 | Reviews | `POST /reviews`, `GET /users/:id/reviews` |

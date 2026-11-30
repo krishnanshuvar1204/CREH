@@ -1,16 +1,12 @@
 import { Request, Response } from "express";
 import * as resourceService from "../services/resourceService";
 
-export const getNearbyResources = async (req: Request, res: Response) => {
-    res.json(await resourceService.findNearby(req.valid!.query));
-};
-
 export const getResourceOptions = (_req: Request, res: Response) => {
     res.json(resourceService.resourceOptions());
 };
 
 export const getResource = async (req: Request, res: Response) => {
-    res.json(await resourceService.getById(req.valid!.params.resourceId));
+    res.json(await resourceService.getForViewer(req.valid!.params.resourceId, req.user?.id));
 };
 
 export const createResource = async (req: Request, res: Response) => {

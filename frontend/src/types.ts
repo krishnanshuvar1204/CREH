@@ -24,6 +24,19 @@ export interface Resource {
   availability: ResourceAvailability;
   location: { type?: "Point"; coordinates: [number, number] }; // [lng, lat]
   owner?: PublicUser;
+  // Discovery only: distance from the search origin, rounded to 50 m. `location` is an approximate pin there.
+  distance_m?: number;
+}
+
+export type DiscoverySort = "distance" | "recent";
+
+// GET /discovery/nearby
+export interface DiscoveryResponse {
+  items: Resource[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
 }
 
 export type RequestStatus =

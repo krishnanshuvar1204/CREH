@@ -25,7 +25,7 @@ Expected: changes returned; `is_donation` becomes true for DONATION; `{}` -> 400
 Result: [ ] Pass  [ ] Fail   Tester/date:
 
 ### P2-02c Pause / resume
-Steps: A `PATCH {"availability":"UNAVAILABLE"}`; check `GET $B/resources/nearby?lat=..&lng=..&radiusKm=5`; then `{"availability":"AVAILABLE"}`. In the UI use Pause / Resume on My items.
+Steps: A `PATCH {"availability":"UNAVAILABLE"}`; check `GET $B/discovery/nearby?lat=..&lng=..&radius_m=5000`; then `{"availability":"AVAILABLE"}`. In the UI use Pause / Resume on My items.
 Expected: paused item is absent from nearby and Discovery, present in A's "My items" with a **Paused** badge; resumed item reappears. While an exchange has the item RESERVED/BORROWED, pause returns 409 and the button is hidden.
 Result: [ ] Pass  [ ] Fail   Tester/date:
 

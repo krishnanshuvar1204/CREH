@@ -47,8 +47,9 @@ export class Resource {
     @Column({ type: "enum", enum: ResourceType, default: ResourceType.LOAN })
     resource_type: ResourceType;
 
+    // geography(Point,4326): distances and radii are in metres and use the GiST index directly.
     @Column({
-        type: "geometry",
+        type: "geography",
         spatialFeatureType: "Point",
         srid: 4326,
     })

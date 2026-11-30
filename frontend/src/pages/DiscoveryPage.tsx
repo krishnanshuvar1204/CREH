@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import Map, { Marker, NavigationControl } from "react-map-gl/mapbox";
 import "mapbox-gl/dist/mapbox-gl.css";
@@ -24,15 +24,25 @@ import {
   SearchX,
   Loader2,
   LocateFixed,
+  RefreshCw,
 } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import { api, apiError } from "../lib/api";
-import { withMockFallback } from "../mocks/withMockFallback";
-import { mockResources } from "../mocks/fixtures";
+import { withMockFallback, type WithMock } from "../mocks/withMockFallback";
+import { mockDiscovery } from "../mocks/fixtures";
 import DemoBadge from "../components/DemoBadge";
 import { useAuthStore } from "../stores/authStore";
 
-import { CATEGORIES, categoryLabel, imageSrc } from "../lib/resourceMeta";
+import {
+  CATEGORIES,
+  DISCOVERY_AVAILABILITY,
+  RADII_M,
+  categoryLabel,
+  formatDistanceM,
+  imageSrc,
+  radiusLabel,
+} from "../lib/resourceMeta";
+import type { DiscoveryResponse, DiscoverySort, UserProfile } from "../types";
 
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
 
@@ -52,15 +62,17 @@ const iconFor = (category?: string) => {
   return key ? categoryIcons[key] : Package;
 };
 
-function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number) {
+// Rough distance used only to decide whether the map has moved far enough from the search origin to offer "Search here".
+function distanceM(lat1: number, lng1: number, lat2: number, lng2: number) {
   const rad = (d: number) => (d * Math.PI) / 180;
   const a =
     Math.sin(rad(lat2 - lat1) / 2) ** 2 +
     Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lng2 - lng1) / 2) ** 2;
-  return 6371 * 2 * Math.asin(Math.sqrt(a));
+  return 6371000 * 2 * Math.asin(Math.sqrt(a));
 }
 
-const formatDistance = (km: number) => (km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`);
+const DEFAULT_ORIGIN = { lat: 37.8, lng: -122.4 };
+const PAGE_SIZE = 20;
 
 type RequestStatus = "idle" | "sending" | "sent" | "error";
 
@@ -73,32 +85,49 @@ export default function DiscoveryPage() {
 
   const user = useAuthStore((st) => st.user);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
-  const [radiusKm, setRadiusKm] = useState(15);
+  // Where the search is anchored. Defaults to the saved home location, then the device position, then a fallback.
+  const [origin, setOrigin] = useState(DEFAULT_ORIGIN);
+  const userMovedOrigin = useRef(false);
+  const [radiusM, setRadiusM] = useState<number>(5000);
+  const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
+  const [availability, setAvailability] = useState<string[]>(["AVAILABLE"]);
+  const [sort, setSort] = useState<DiscoverySort>("distance");
   const [selectedResource, setSelectedResource] = useState<any>(null);
   const [hoveredId, setHoveredId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("All");
   const [freeOnly, setFreeOnly] = useState(false);
   const [mobileView, setMobileView] = useState<"list" | "map">("list");
   const [requestStatus, setRequestStatus] = useState<RequestStatus>("idle");
   const [requestMessage, setRequestMessage] = useState("");
 
-  // Ask for location on mount
+  const recenter = (lat: number, lng: number, zoom = 13) => {
+    setOrigin({ lat, lng });
+    setViewState((prev) => ({ ...prev, latitude: lat, longitude: lng, zoom }));
+  };
+
+  // Saved home location (P3-04) is the preferred default centre for signed-in users.
+  const { data: profile } = useQuery({
+    queryKey: ["me"],
+    enabled: !!user,
+    retry: false,
+    queryFn: async () => (await api.get<UserProfile>("/users/me")).data,
+  });
+  const home = profile?.home_location ?? null;
+
   useEffect(() => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition((pos) => {
-        setUserLocation({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-        });
-        setViewState((prev) => ({
-          ...prev,
-          longitude: pos.coords.longitude,
-          latitude: pos.coords.latitude,
-          zoom: 13,
-        }));
-      });
-    }
+    if (home && !userMovedOrigin.current) recenter(home.lat, home.lng);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [home?.lat, home?.lng]);
+
+  // Device position: shows the "you are here" dot, and centres the search when there is no saved home.
+  useEffect(() => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      setUserLocation(here);
+      if (!home && !userMovedOrigin.current) recenter(here.lat, here.lng);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Close the detail panel with Escape
@@ -109,38 +138,50 @@ export default function DiscoveryPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedResource]);
 
-  const { data: result, isLoading } = useQuery({
-    queryKey: ["resources", viewState.latitude, viewState.longitude, radiusKm],
-    queryFn: () =>
-      withMockFallback(
+  const originKey = { lat: +origin.lat.toFixed(5), lng: +origin.lng.toFixed(5) };
+  const filtersActive = categoryFilter.length > 0 || availability.join() !== "AVAILABLE" || sort !== "distance";
+
+  const { data, isLoading, isFetching, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery<WithMock<DiscoveryResponse>, Error, InfiniteData<WithMock<DiscoveryResponse>, number>, unknown[], number>({
+    queryKey: ["discovery", originKey, radiusM, categoryFilter, availability, sort],
+    initialPageParam: 0,
+    getNextPageParam: (last) => (last.data.has_more ? last.data.offset + last.data.items.length : undefined),
+    queryFn: ({ pageParam }) =>
+      withMockFallback<DiscoveryResponse>(
         async () =>
-          (await api.get("/resources/nearby", { params: { lat: viewState.latitude, lng: viewState.longitude, radiusKm } }))
-            .data as any[],
-        mockResources,
-        { fallbackOnEmpty: true }
+          (
+            await api.get<DiscoveryResponse>("/discovery/nearby", {
+              params: {
+                ...originKey,
+                radius_m: radiusM,
+                category: categoryFilter.length ? categoryFilter.join(",") : undefined,
+                availability: availability.join(","),
+                sort,
+                limit: PAGE_SIZE,
+                offset: pageParam,
+              },
+            })
+          ).data,
+        () => mockDiscovery({ ...originKey, radius_m: radiusM, category: categoryFilter, availability, sort }),
+        { fallbackOnEmpty: !filtersActive }
       ),
   });
-  const resources: any[] = useMemo(() => result?.data ?? [], [result]);
-  const isMock = result?.isMock ?? false;
+  const resources = useMemo(() => data?.pages.flatMap((p) => p.data.items) ?? [], [data]);
+  const total = data?.pages[0]?.data.total ?? 0;
+  const isMock = data?.pages[0]?.isMock ?? false;
 
-  const categories = useMemo(() => [{ value: "All", label: "All" }, ...CATEGORIES], []);
+  const categories = CATEGORIES;
+  const toggle = (list: string[], value: string) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
+  const movedFromOrigin = distanceM(origin.lat, origin.lng, viewState.latitude, viewState.longitude) > 300;
 
+  // Text search and "free only" refine the loaded page client-side; everything else is server-driven.
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return resources
-      .map((r: any) => {
-        const c = r.location?.coordinates;
-        const km = c ? distanceKm(viewState.latitude, viewState.longitude, c[1], c[0]) : null;
-        return { ...r, _km: km };
-      })
-      .filter((r: any) => {
-        if (category !== "All" && r.category !== category) return false;
-        if (freeOnly && !r.is_donation) return false;
-        if (q && !`${r.title} ${r.description} ${categoryLabel(r.category)}`.toLowerCase().includes(q)) return false;
-        return true;
-      })
-      .sort((a: any, b: any) => (a._km ?? 1e9) - (b._km ?? 1e9));
-  }, [resources, query, category, freeOnly, viewState.latitude, viewState.longitude]);
+    return resources.filter((r) => {
+      if (freeOnly && !r.is_donation) return false;
+      if (q && !`${r.title} ${r.description} ${categoryLabel(r.category)}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [resources, query, freeOnly]);
 
   function openDetail(resource: any) {
     setSelectedResource(resource);
@@ -187,7 +228,11 @@ export default function DiscoveryPage() {
               {isMock && <DemoBadge />}
             </div>
             <p className="mt-1 text-sm text-slate-600" aria-live="polite">
-              {isLoading ? "Looking around…" : `${visible.length} ${visible.length === 1 ? "item" : "items"} within ${radiusKm} km`}
+              {isLoading
+                ? "Looking around…"
+                : `${total} ${total === 1 ? "item" : "items"} within ${radiusLabel(radiusM)}${
+                    visible.length !== resources.length ? ` · ${visible.length} match your search` : ""
+                  }`}
             </p>
           </div>
 
@@ -203,37 +248,88 @@ export default function DiscoveryPage() {
             />
           </div>
 
-          <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 [scrollbar-width:none]">
-            {categories.map((c) => (
-              <button
-                key={c.value}
-                onClick={() => setCategory(c.value)}
-                aria-pressed={category === c.value}
-                className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${
-                  category === c.value ? "bg-ink text-white" : "bg-white ring-1 ring-ink/10 hover:ring-emerald-600"
-                }`}
-              >
-                {c.label}
-              </button>
-            ))}
+          <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 [scrollbar-width:none]" role="group" aria-label="Categories">
+            <button
+              onClick={() => setCategoryFilter([])}
+              aria-pressed={categoryFilter.length === 0}
+              className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${
+                categoryFilter.length === 0 ? "bg-ink text-white" : "bg-white ring-1 ring-ink/10 hover:ring-emerald-600"
+              }`}
+            >
+              All
+            </button>
+            {categories.map((c) => {
+              const on = categoryFilter.includes(c.value);
+              return (
+                <button
+                  key={c.value}
+                  onClick={() => setCategoryFilter((list) => toggle(list, c.value))}
+                  aria-pressed={on}
+                  className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${
+                    on ? "bg-ink text-white" : "bg-white ring-1 ring-ink/10 hover:ring-emerald-600"
+                  }`}
+                >
+                  {c.label}
+                </button>
+              );
+            })}
           </div>
 
           <div className="rounded-2xl bg-white p-4 ring-1 ring-ink/10">
-            <div className="mb-3 flex items-center justify-between">
-              <label htmlFor="radius" className="flex items-center gap-1.5 text-sm font-semibold">
-                <LocateFixed className="size-4 text-emerald-600" /> Search radius
-              </label>
-              <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-sm font-bold tabular-nums text-emerald-800">{radiusKm} km</span>
+            <div className="mb-3 flex items-center gap-1.5 text-sm font-semibold">
+              <LocateFixed className="size-4 text-emerald-600" /> Search radius
             </div>
-            <input
-              id="radius"
-              type="range"
-              min="1"
-              max="50"
-              value={radiusKm}
-              onChange={(e) => setRadiusKm(parseInt(e.target.value))}
-              className="w-full accent-emerald-600"
-            />
+            <div className="grid grid-cols-4 gap-2" role="group" aria-label="Search radius">
+              {RADII_M.map((m) => (
+                <button
+                  key={m}
+                  onClick={() => setRadiusM(m)}
+                  aria-pressed={radiusM === m}
+                  className={`rounded-full py-2 text-sm font-bold tabular-nums transition ${
+                    radiusM === m ? "bg-emerald-600 text-white" : "bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                  }`}
+                >
+                  {radiusLabel(m)}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-ink/5 pt-3" role="group" aria-label="Availability">
+              <span className="mr-1 text-sm font-semibold">Show</span>
+              {DISCOVERY_AVAILABILITY.map((a) => {
+                const on = availability.includes(a.value);
+                return (
+                  <button
+                    key={a.value}
+                    onClick={() =>
+                      setAvailability((list) => {
+                        const next = toggle(list, a.value);
+                        return next.length ? next : list; // at least one status stays selected
+                      })
+                    }
+                    aria-pressed={on}
+                    className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                      on ? "bg-ink text-white" : "bg-white ring-1 ring-ink/10 hover:ring-emerald-600"
+                    }`}
+                  >
+                    {a.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-3 flex items-center justify-between gap-3 border-t border-ink/5 pt-3">
+              <label htmlFor="sort" className="text-sm font-semibold">Sort by</label>
+              <select
+                id="sort"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as DiscoverySort)}
+                className="rounded-full bg-white px-3 py-1.5 text-sm font-semibold ring-1 ring-ink/10 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              >
+                <option value="distance">Nearest first</option>
+                <option value="recent">Newest first</option>
+              </select>
+            </div>
             <label className="mt-3 flex cursor-pointer items-center justify-between border-t border-ink/5 pt-3 text-sm font-semibold">
               <span className="flex items-center gap-1.5"><Gift className="size-4 text-emerald-600" /> Free items only</span>
               <input
@@ -266,9 +362,11 @@ export default function DiscoveryPage() {
               <button
                 onClick={() => {
                   setQuery("");
-                  setCategory("All");
+                  setCategoryFilter([]);
+                  setAvailability(["AVAILABLE"]);
+                  setSort("distance");
                   setFreeOnly(false);
-                  setRadiusKm(50);
+                  setRadiusM(5000);
                 }}
                 className="mt-5 rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-700"
               >
@@ -300,8 +398,8 @@ export default function DiscoveryPage() {
                   <span className="min-w-0 flex-1">
                     <span className="flex items-start justify-between gap-2">
                       <span className="font-display text-lg font-bold leading-tight">{resource.title}</span>
-                      {resource._km !== null && (
-                        <span className="shrink-0 pt-0.5 text-xs font-semibold tabular-nums text-slate-500">{formatDistance(resource._km)}</span>
+                      {resource.distance_m != null && (
+                        <span className="shrink-0 pt-0.5 text-xs font-semibold tabular-nums text-slate-500">{formatDistanceM(resource.distance_m)}</span>
                       )}
                     </span>
                     <span className="mt-1 line-clamp-2 block text-sm leading-snug text-slate-600">{resource.description}</span>
@@ -326,6 +424,16 @@ export default function DiscoveryPage() {
               );
             })
           )}
+          {hasNextPage && !isLoading && (
+            <button
+              onClick={() => fetchNextPage()}
+              disabled={isFetchingNextPage}
+              className="mx-auto flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-bold ring-1 ring-ink/10 transition hover:ring-emerald-600 disabled:opacity-60"
+            >
+              {isFetchingNextPage && <Loader2 className="size-4 animate-spin" />}
+              Load more
+            </button>
+          )}
         </div>
       </aside>
 
@@ -338,6 +446,10 @@ export default function DiscoveryPage() {
           mapboxAccessToken={MAPBOX_TOKEN}
         >
           <NavigationControl position="top-right" />
+
+          <Marker longitude={origin.lng} latitude={origin.lat}>
+            <span title="Search centre" className="block size-3 rounded-full bg-ink ring-4 ring-white/70" />
+          </Marker>
 
           {userLocation && (
             <Marker longitude={userLocation.lng} latitude={userLocation.lat}>
@@ -371,6 +483,17 @@ export default function DiscoveryPage() {
             );
           })}
         </Map>
+        {movedFromOrigin && (
+          <button
+            onClick={() => {
+              userMovedOrigin.current = true;
+              setOrigin({ lat: viewState.latitude, lng: viewState.longitude });
+            }}
+            className="absolute left-1/2 top-4 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-ink px-4 py-2.5 text-sm font-bold text-white shadow-[0_14px_30px_-10px_rgba(11,42,34,0.6)]"
+          >
+            <RefreshCw className={`size-4 ${isFetching ? "animate-spin" : ""}`} /> Search this area
+          </button>
+        )}
       </div>
 
       {/* Mobile list/map toggle */}
@@ -450,15 +573,20 @@ export default function DiscoveryPage() {
                   <p className="mt-1 font-bold">
                     {selectedResource.is_donation ? "Free to keep" : `${selectedResource.lending_duration_days} days`}
                   </p>
-                  {selectedResource._km !== null && selectedResource._km !== undefined && (
+                  {selectedResource.distance_m != null && (
                     <p className="mt-0.5 flex items-center gap-1 text-sm font-semibold text-emerald-700">
-                      <MapPin className="size-3.5" /> {formatDistance(selectedResource._km)} away
+                      <MapPin className="size-3.5" /> about {formatDistanceM(selectedResource.distance_m)} away
                     </p>
                   )}
                 </div>
               </div>
 
               <p className="leading-relaxed text-slate-700">{selectedResource.description}</p>
+
+              <p className="flex items-start gap-2 text-sm text-slate-600">
+                <MapPin className="mt-0.5 size-4 shrink-0 text-emerald-700" />
+                The pin shows an approximate area. The exact pickup spot is shared once the owner approves your request.
+              </p>
 
               <div className="flex items-start gap-3 rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-900/10">
                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-emerald-600 text-white">

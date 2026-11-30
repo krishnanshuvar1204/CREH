@@ -33,16 +33,16 @@
 | Backend size | ~14 files, ~900 LOC, 5 controllers, 6 entities, 1 router file (rest of routes inline in `index.ts`) |
 | Frontend size | 5 pages + 2 components, ~2,300 LOC; UI polish is ahead of backend maturity |
 | Tests / CI / Docker / migrations | Testing policy: **manual by devs** (no automated suites). Phase 0 added: migrations (`synchronize` off), `docker-compose.yml`, lint/typecheck/build CI workflow, `docs/manual-tests/` |
-| Current phase | **Phase 2 — built, awaiting dev sign-off** (Phases 0 and 1 also still awaiting sign-off; see §6). Snapshot sections 2–4 below describe the *original* audit baseline `58b8de5`; where Phase 0 changed things, the tracker rows are updated and marked. |
+| Current phase | **Phase 3 — built, awaiting dev sign-off** (Phases 0, 1 and 2 also still awaiting sign-off; see §6). Snapshot sections 2–4 below describe the *original* audit baseline `58b8de5`; where Phase 0 changed things, the tracker rows are updated and marked. |
 | Mock data | Discovery already falls back to hard-coded mock items when the API fails; policy is to keep and formalise this (§7b) |
 
-**Overall v1 functional-requirement progress (34 FRs):** 10 done, 9 partial, 15 not started → **≈ 44 %** (Phases 1–2 built, awaiting sign-off) (done = 1, partial = 0.5).
+**Overall v1 functional-requirement progress (34 FRs):** 14 done, 6 partial, 14 not started → **≈ 50 %** (Phases 1–3 built, awaiting sign-off) (done = 1, partial = 0.5).
 
 | Epic | FRs | ✅ | 🟡 | ❌ | Approx. % |
 |---|---|---|---|---|---|
 | A Identity | 6 | 5 | 1 | 0 | 92 % |
 | B Resources | 5 | 4 | 1 | 0 | 90 % |
-| C Discovery | 5 | 1 | 4 | 0 | 60 % |
+| C Discovery | 5 | 5 | 0 | 0 | 100 % |
 | D Requests | 6 | 0 | 4 | 2 | 33 % |
 | E Notifications | 4 | 0 | 0 | 4 | 0 % |
 | F Trust | 4 | 0 | 1 | 3 | 13 % |
@@ -54,7 +54,7 @@
 
 ### Backend (`backend/src`)
 - **Auth** — `POST /api/auth/register|login`; bcryptjs hash; JWT `{userId}` 1-day expiry; fallback secret `"supersecret"`. **No auth middleware anywhere**; identity is taken from request body/URL params (`requesterId`, `ownerId`, `senderId`, `:userId`).
-- **Resources** — `GET /api/resources/nearby` (PostGIS `ST_DWithin` on `geometry::geography`, nearest-first, category filter, owner-radius geofence check, only `AVAILABLE`); `POST /api/resources` (base64 image written to local `uploads/`); `POST /api/resources/seed` (dev helper exposed as a public route); `GET /api/users/:id/resources`.
+- **Resources** — `GET /api/resources/nearby` (baseline; replaced in Phase 3 by `GET /api/discovery/nearby`); `POST /api/resources` (base64 image written to local `uploads/`); `POST /api/resources/seed` (dev helper exposed as a public route); `GET /api/users/:id/resources`.
 - **Requests** — create / accept / pay (mock deposit) / return / review-return, `getUserRequests`. No reject, cancel, pickup, overdue, transactions or locking. No ownership/role checks.
 - **Disputes** — list + resolve (admin identified only by frontend check `email === admin@creh.com`; the API is unprotected).
 - **Reviews** — `POST /api/reviews`, `GET /api/users/:id/reviews`. Reputation is never recomputed.
@@ -83,11 +83,11 @@
 | B-3 | Signed direct-to-CDN uploads | ✅ | **P2:** `ImageStorage` adapter + `POST /resources/:id/images/sign`; Cloudinary signed upload when `CLOUDINARY_*` set, else local-disk fallback (D-004). Cloudinary path not exercised without an account. Awaiting sign-off. |
 | B-4 | Edit / pause / soft-delete | ✅ | **P2:** `PATCH`/`DELETE /resources/:id` with owner checks, pause/resume, `deleted_at` soft delete (history kept, pending requests declined, blocked while an exchange is open). Awaiting sign-off. |
 | B-5 | Availability AVAILABLE/RESERVED/BORROWED/UNAVAILABLE | 🟡 | **P2:** column renamed `availability`, `RESERVED` added. Nothing sets RESERVED until the Phase 4 approval flow. |
-| C-1 | Map of nearby resources | ✅ | `DiscoveryPage` + `/resources/nearby`. (Uses pan center, not a persisted home location.) |
-| C-2 | Radius ∈ {0.5,1,2,5 km} | 🟡 | Free slider (default 15 km, `radiusKm` arbitrary); backend default 5 km, no validation. |
-| C-3 | Filter by category **and availability** | 🟡 | Category filter is client-side on loaded set; backend only returns `AVAILABLE`; no availability filter. |
-| C-4 | Sort by distance and recency | 🟡 | Nearest-first only. |
-| C-5 | `ST_DWithin` + GiST index | 🟡 | `ST_DWithin` used, but column is `geometry` and query casts `::geography` → the GiST index on the geometry column is **not usable**. Fix: `geography(Point,4326)` column or functional index. |
+| C-1 | Map of nearby resources | ✅ | **P3:** `GET /discovery/nearby` + `DiscoveryPage`; centres on the saved home location, then device position; "Search this area" re-anchors. Awaiting sign-off. |
+| C-2 | Radius ∈ {0.5,1,2,5 km} | ✅ | **P3:** `radius_m` validated against {500,1000,2000,5000} (default 5000); UI uses four fixed buttons. Awaiting sign-off. |
+| C-3 | Filter by category **and availability** | ✅ | **P3:** server-side multi-category and availability (`AVAILABLE`/`RESERVED`/`BORROWED`, default `AVAILABLE`); paused items never listed. Awaiting sign-off. |
+| C-4 | Sort by distance and recency | ✅ | **P3:** `sort=distance|recent` with `limit`/`offset` pagination and a total count. Awaiting sign-off. |
+| C-5 | `ST_DWithin` + GiST index | ✅ | **P3:** `resources.location` is now `geography(Point,4326)` with a GiST index; `EXPLAIN` shows an index scan (see changelog). Awaiting sign-off. |
 | D-1 | Request with dates/duration | 🟡 | Request has no dates/duration fields; only `security_deposit_amount`. |
 | D-2 | Owner accept/reject; single active approval | 🟡 | **P0:** owner-only accept with state guard. Still no reject, no row lock, multiple ACCEPTED possible (Phase 4). |
 | D-3 | Explicit state machine | 🟡 | Different machine (see §4). **P0:** each transition now checks role and current state (409 otherwise); not yet a single transition table. |
@@ -108,7 +108,7 @@
 | NFR | Status | Note |
 |---|---|---|
 | Security (JWT verify, ownership, validation, parameterized queries) | 🟡 | **P1:** short-lived access + rotating refresh tokens, auth rate limiting, password policy. **P0:** JWT middleware, ownership/role checks, Zod validation on all inputs, no secret fallback, CORS restricted, password hash and user home location no longer returned by the API, image type/size checks. Still missing: rate limits on write endpoints, helmet (Phase 8). |
-| Privacy (obfuscated location until approval) | ❌ | Exact coordinates returned in discovery. |
+| Privacy (obfuscated location until approval) | 🟡 | **P3:** discovery, `GET /resources/:id` (non-owners) and the borrower's pending/rejected requests return a deterministic 100–300 m offset pin; distance rounded to 50 m. Exact pickup flows through once a request is accepted (reworked in Phase 4). |
 | Performance (P95 < 300 ms) | ❌ | Unmeasured; no cache. |
 | Observability | 🟡 | **P0:** pino structured logs with request id, `/api/health` checks the DB. No error tracking or metrics yet (Phase 8). |
 | Maintainability (OpenAPI, typed, layered) | ❌ | No OpenAPI, no migrations. PRD's ≥ 70 % automated coverage target is **replaced by manual test checklists** (§7a). |
@@ -125,8 +125,8 @@
 | V3 | Dispute/admin | Admin = users, moderation, reports, analytics | Admin = disputes only | Keep disputes; add PRD admin features in Phase 7. |
 | V4 | IDs | UUID PKs | Auto-increment ints | See D-003. Default: keep ints (changing is churn with low value). |
 | V5 | Status naming | lowercase/`APPROVED`, `BORROWED`, `RETURNED` | `ACCEPTED`, `ACTIVE`, `RETURNED_PENDING_REVIEW` | Map in Phase 4 (migration + frontend labels). |
-| V6 | Geo column | `GEOGRAPHY(Point,4326)` | `geometry` + cast | Fix in Phase 3. |
-| V7 | Radius | metres, fixed set, `sharing_radius_m` | ~~km decimal, free~~ → **P2:** `sharing_radius_m` in {500,1000,2000,5000}. Discovery search radius is still a free km slider until Phase 3. | Done for sharing radius (awaiting sign-off). |
+| V6 | Geo column | `GEOGRAPHY(Point,4326)` | ~~`geometry` + cast~~ → **P3:** `resources.location` is `geography` + GiST. `users.location` stays `geometry` (private, never searched). | Done (awaiting sign-off). |
+| V7 | Radius | metres, fixed set, `sharing_radius_m` | ~~km decimal, free~~ → **P2:** `sharing_radius_m` in {500,1000,2000,5000}. Discovery search radius is now the same fixed set (P3). | Done for sharing radius (awaiting sign-off). |
 | V8 | Images | `image_urls[]` via Cloudinary signed upload | ~~single `image_url`~~ → **P2:** `image_urls[]` + signed-upload adapter (resources). Avatars/chat still base64 → local disk. | Done for resources (awaiting sign-off). |
 | V9 | Resource status | `availability` + `deleted_at` | ~~`status`~~ → **P2:** `availability` (+`RESERVED`) and `deleted_at`. | Done (awaiting sign-off). |
 | V10 | Users | role, verification_status, phone, address… | name/email/hash/rep/location/**role** | `role` (P0) and profile/verification/suspension fields (P1) done. |
@@ -162,7 +162,7 @@
 | 0 | Stabilize & align foundation (new) | 0 (+ gaps) | ~0 (dev sign-off pending) | _TBD_ | 🟡 built, awaiting sign-off |
 | 1 | Identity & user management | 1 | ~0 (dev sign-off pending) | _TBD_ | 🟡 built, awaiting sign-off |
 | 2 | Resource sharing core | 2 | ~0 (dev sign-off pending) | _TBD_ | 🟡 built, awaiting sign-off |
-| 3 | Location-based discovery | 3 | ~12 | _TBD_ | 🟡 |
+| 3 | Location-based discovery | 3 | ~0 (dev sign-off pending) | _TBD_ | 🟡 built, awaiting sign-off |
 | 4 | Request & exchange lifecycle | 4 | ~20 | _TBD_ | 🟡 |
 | 5 | Notifications | 5 | 21 | _TBD_ | ❌ |
 | 6 | Trust & community | 6 | ~22 | _TBD_ | ❌ |
@@ -236,11 +236,24 @@
 - Noted, not changed: `/users/me/requests` returns the counterparty's full user object (email, phone, etc.). This predates Phase 2; tighten it in Phase 4 (requests rework) or the Phase 8 security pass.
 
 ### Phase 3 — Location-based discovery  *(FR-C-1…5)*
-- [ ] **P3-01** Migrate `location` columns to `geography(Point,4326)` + GiST index; update queries. *(3 SP)*
-- [ ] **P3-02** `GET /discovery/nearby` with validated params: radius ∈ {500,1000,2000,5000} m, `category[]`, `availability`, `sort=distance|recent`, limit/pagination; exclude soft-deleted/hidden. *(5 SP)*
-- [ ] **P3-03** Location obfuscation: snapped/jittered coordinates in discovery; exact pickup returned only after approval (depends on P4). *(3 SP)*
-- [ ] **P3-04** Frontend: discrete radius selector, multi-category + availability filters server-driven, sort control; home-location default centre. *(4 SP)*
-- [ ] **P3-05** Manual verification: seed fixtures at known distances and confirm each radius includes/excludes the right items; run `EXPLAIN ANALYZE` in psql and confirm an index scan; eyeball response time at 5 km (target < 300 ms). Record results. *(2 SP)*
+- [~] **P3-01** Migrate `location` columns to `geography(Point,4326)` + GiST index; update queries. *(3 SP)*
+- [~] **P3-02** `GET /discovery/nearby` with validated params: radius ∈ {500,1000,2000,5000} m, `category[]`, `availability`, `sort=distance|recent`, limit/pagination; exclude soft-deleted/hidden. *(5 SP)*
+- [~] **P3-03** Location obfuscation: snapped/jittered coordinates in discovery; exact pickup returned only after approval (depends on P4). *(3 SP)*
+- [~] **P3-04** Frontend: discrete radius selector, multi-category + availability filters server-driven, sort control; home-location default centre. *(4 SP)*
+- [~] **P3-05** Manual verification: seed fixtures at known distances and confirm each radius includes/excludes the right items; run `EXPLAIN ANALYZE` in psql and confirm an index scan; eyeball response time at 5 km (target < 300 ms). Record results. *(2 SP)*
+
+**Exit:** discovery returns the right items for each radius/filter/sort via an index scan, and no public response carries an exact coordinate.
+
+**Build notes / deviations (2026-11-30):**
+- Checklist: [docs/manual-tests/phase-3.md](docs/manual-tests/phase-3.md). A dev runs it, ticks it, then flips `[~]` → `[x]`. `npm run seed:discovery` creates the fixtures at known distances.
+- **Breaking API change:** `GET /resources/nearby` (with `radiusKm`) is removed. Use `GET /discovery/nearby?lat&lng&radius_m&category&availability&sort&limit&offset`. `category` and `availability` accept repeated or comma separated values. Response: `{ items, total, limit, offset, has_more }`; each item has `distance_m` (rounded to 50 m) and an obfuscated `location`; owner is `{ id, name, reputation, verification_status }`.
+- Migration `Phase3Discovery` converts only `resources.location` (the searched column). It also adds a partial index on `(availability, created_at DESC) WHERE deleted_at IS NULL`. It is reversible. `users.location` stays `geometry` (private, never searched).
+- Filtering uses the real location and the owner's `sharing_radius_m` (`ST_DWithin` twice), but responses only carry the obfuscated pin. Offset is an HMAC of the listing id (key: `JWT_SECRET`), 100–300 m in a fixed direction, so repeated calls cannot be averaged out. Rotating `JWT_SECRET` moves every pin to a new offset (harmless).
+- Also obfuscated: `GET /resources/:id` for everyone but the owner (uses a new non-failing `optionalAuth`), and the resource in `/users/me/requests` for the borrower while the request is `PENDING`/`REJECTED`. The borrower sees the exact point once the request is accepted. Phase 4 must keep that rule when states are renamed.
+- Availability filter allows `AVAILABLE`, `RESERVED`, `BORROWED`; paused (`UNAVAILABLE`) items are never listed. Listings by suspended or deleted owners are excluded. No "hidden by admin" flag exists yet (Phase 7).
+- Frontend: search is anchored at an *origin* (saved home location → device position → default) rather than the live pan position; panning shows "Search this area". Category, availability, radius and sort are server-driven; text search and "Free items only" still refine the loaded page client-side. "Load more" uses `useInfiniteQuery` (page size 20). Mock fallback (`mockDiscovery`) honours the same filters and places demo pins around the origin.
+- Search-radius default is 5 km in both API and UI (assumption: the earlier 15 km default was arbitrary and C-2 sets no default).
+- Not changed: the request modal still sends the mock $50 deposit (D-001), and exact-location *reveal* UI after approval belongs to P4-06.
 
 ### Phase 4 — Request & exchange lifecycle  *(FR-D-1…6, §8)*
 - [ ] **P4-01** Resolve D-001; define final state enum + legal-transition table in one `requestStateMachine.ts` (unit-tested). Add: `requested_start/end`, `due_date`, `owner_id`, `approved_at/picked_up_at/returned_at`, `OVERDUE`, `CANCELLED`, `SUPERSEDED`. *(5 SP)*
@@ -324,3 +337,4 @@ Automated test suites (see §7a), native apps, AI recommendations, QR handover, 
 | 2026-11-18 | Policy | Testing switched to manual (D-007, §7a); mock-data fallback adopted (D-008, §7b); tasks P0-07, P0-09, P3-05, P4-03, P8-03 adjusted | spec edit |
 | 2026-11-24 | Phase 1 | P1-01…P1-07 built (identity schema + migration, email verification via EmailProvider, rotating refresh tokens + silent refresh, `/users/me` profile, home location with Geocoder adapter, community verification submission + badge, auth rate limits + password policy, verify-email and Settings pages). Marked `[~]`. | AI-run: backend `tsc` clean; frontend `tsc -b` and `vite build` pass, oxlint shows no warnings in touched files; curl checks against a throwaway PostGIS DB: migration up, weak-password rejection, 403 on listing/request while unverified then 201 after verify, wrong-code attempt lockout, resend 429 cooldown, refresh rotation + reuse revocation + logout revoke, profile PATCH/validation, pin location save + coordinate validation, 503 geocode without token, community_pending flow, suspended user 403 (token + login), login limiter 429 after repeated failures. **Not browser-tested** (new pages, silent refresh, map picker); **dev sign-off of docs/manual-tests/phase-1.md required.** |
 | 2026-11-28 | Phase 2 | P2-01…P2-05 built (resource schema migration, CRUD + pause + soft delete, image storage adapter with Cloudinary signing + local fallback, shared create/edit form, dashboard actions, Discovery updated). Marked `[~]`. | AI-run: backend `tsc` clean; frontend `tsc -b` + `vite build` pass. Against a throwaway PostGIS container: Phase 2 migration up/down/up on legacy rows (category/radius/image mapping correct); curl checks for enum/radius validation (400), unverified create (403), stranger PATCH/DELETE/images (403), public GET without owner email, nearby honours pause/resume and owner radius, base64 image add/remove (file deleted), foreign-URL rejection, 5-photo cap, soft delete keeps request history and hides the item, pending request auto-declined, ACCEPTED request blocks delete (409). **Not browser-tested** (form modal, map pin, dashboard actions); Cloudinary path untested (no account); **dev sign-off of docs/manual-tests/phase-2.md required.** |
+| 2026-11-30 | Phase 3 | P3-01…P3-05 built (geography migration + GiST, `/discovery/nearby` with validated radius/category/availability/sort/pagination, deterministic location obfuscation, discovery UI rewrite with home-location default, `seed:discovery` fixtures, phase-3 checklist). Marked `[~]`. | AI-run: backend `tsc` clean; frontend `tsc -b`, `vite build` pass, oxlint clean for touched files. Against a throwaway PostGIS container: migration up/down/up (column type `geography(Point,4326)`); curl checks on the fixtures: radius 500/1000/2000/5000 include and exclude the expected items (the 500 m-sharing-radius item, the paused item and the RESERVED item behave correctly), category list (comma form), availability combos, `sort=recent`, limit/offset pages with correct `total`, 400s for radius 3000, bad category, `UNAVAILABLE`, `limit=100`; returned pin differs from the DB point, is identical across calls, `distance_m` multiples of 50; anonymous `GET /resources/:id` obfuscated, owner gets exact, bad token still public; `EXPLAIN ANALYZE` with `enable_seqscan=off` on the 11-row test table uses `Index Scan using IDX_6d9de077c3d0e3dafe3f31207a` (8 ms; a large-table plan and 5 km latency are **not** measured). **Not run:** the borrower request-location reveal rule (PENDING vs ACCEPTED), browser testing of the Discovery UI, Mapbox. **Dev sign-off of docs/manual-tests/phase-3.md required.** |

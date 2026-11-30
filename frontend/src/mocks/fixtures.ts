@@ -1,4 +1,4 @@
-import type { Dispute, ExchangeRequest, Resource } from "../types";
+import type { Dispute, DiscoveryResponse, DiscoverySort, ExchangeRequest, Resource } from "../types";
 
 // Demo data only. Never contains real user data. Typed against the API response types.
 
@@ -46,6 +46,40 @@ export const mockResources = (): Resource[] => [
     owner: { id: 9001, name: "Alice", reputation: 4.8 },
   },
 ];
+
+// Demo discovery results placed around the search origin so they always show up wherever the map is centred.
+// Applies the same filters the API would (radius, category, availability, sort) so the UI behaves the same offline.
+export const mockDiscovery = (q: {
+  lat: number;
+  lng: number;
+  radius_m: number;
+  category: string[];
+  availability: string[];
+  sort: DiscoverySort;
+}): DiscoveryResponse => {
+  const offsets: [number, number][] = [
+    [0.0035, 0.002], // ~0.45 km
+    [-0.009, 0.006], // ~1.2 km
+    [0.02, -0.015], // ~2.8 km
+  ];
+  const items = mockResources()
+    .map((r, i) => {
+      const [dLat, dLng] = offsets[i % offsets.length];
+      const dy = dLat * 111320;
+      const dx = dLng * 111320 * Math.cos((q.lat * Math.PI) / 180);
+      return {
+        ...r,
+        availability: i === 1 ? ("RESERVED" as const) : r.availability,
+        location: { type: "Point" as const, coordinates: [q.lng + dLng, q.lat + dLat] as [number, number] },
+        distance_m: Math.round(Math.hypot(dx, dy) / 50) * 50,
+      };
+    })
+    .filter((r) => r.distance_m <= q.radius_m && r.distance_m <= r.sharing_radius_m)
+    .filter((r) => !q.category.length || q.category.includes(r.category))
+    .filter((r) => q.availability.includes(r.availability))
+    .sort((a, b) => (q.sort === "recent" ? b.id - a.id : a.distance_m - b.distance_m));
+  return { items, total: items.length, limit: 20, offset: 0, has_more: false };
+};
 
 const now = () => new Date().toISOString();
 
