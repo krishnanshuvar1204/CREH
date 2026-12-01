@@ -98,3 +98,39 @@ export interface UserProfile {
   home_location: { lat: number; lng: number } | null;
   created_at: string;
 }
+
+export type NotificationType =
+  | "request_new"
+  | "request_approved"
+  | "request_rejected"
+  | "request_cancelled"
+  | "request_superseded"
+  | "deposit_paid"
+  | "pickup_confirmed"
+  | "return_submitted"
+  | "return_confirmed"
+  | "dispute_opened"
+  | "dispute_resolved"
+  | "due_soon"
+  | "overdue"
+  | "overdue_reminder";
+
+export interface AppNotification {
+  id: number;
+  type: NotificationType;
+  title: string;
+  body: string;
+  request_id: number | null;
+  read_at: string | null;
+  email_status: "pending" | "sent" | "failed" | "skipped";
+  created_at: string;
+}
+
+// GET /notifications
+export interface NotificationsResponse {
+  items: AppNotification[];
+  total: number;
+  unread_count: number;
+  limit: number;
+  offset: number;
+}

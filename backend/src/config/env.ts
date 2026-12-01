@@ -35,8 +35,23 @@ export const env = {
     // Dev-only helpers (e.g. POST /api/resources/seed) are mounted only when true.
     ENABLE_DEV_ROUTES:
         (process.env.ENABLE_DEV_ROUTES ?? (process.env.NODE_ENV === "production" ? "false" : "true")) === "true",
-    // Minutes between overdue sweeps (Phase 4); 0 disables the timer.
+    // Minutes between the repeatable reminder/overdue sweeps (Phase 4 timer, Phase 5 BullMQ job); 0 disables.
     OVERDUE_SWEEP_MINUTES: parseInt(process.env.OVERDUE_SWEEP_MINUTES || "15", 10),
+    // ---- Phase 5: notifications ----
+    // Redis backs the BullMQ queues. QUEUE_ENABLED=false skips Redis entirely: emails are sent inline (no retries)
+    // and reminders run on a plain timer. Useful for quick local runs.
+    REDIS_URL: process.env.REDIS_URL || "redis://localhost:6379",
+    QUEUE_ENABLED: (process.env.QUEUE_ENABLED ?? "true") === "true",
+    // Run the worker inside the API process (dev convenience). In production run `npm run worker` separately.
+    EMBED_WORKER: (process.env.EMBED_WORKER ?? (process.env.NODE_ENV === "production" ? "false" : "true")) === "true",
+    // Link used in notification emails.
+    APP_URL: (process.env.APP_URL || (process.env.CORS_ORIGIN || "http://localhost:5173").split(",")[0]).trim(),
+    EMAIL_MAX_ATTEMPTS: parseInt(process.env.EMAIL_MAX_ATTEMPTS || "5", 10),
+    EMAIL_BACKOFF_SECONDS: parseInt(process.env.EMAIL_BACKOFF_SECONDS || "10", 10),
+    // Reminder windows: borrowers are warned this many hours before the due date.
+    DUE_SOON_HOURS: parseInt(process.env.DUE_SOON_HOURS || "24", 10),
+    // Overdue loans: the owner is also reminded (escalation) from this many days overdue.
+    OVERDUE_ESCALATION_DAYS: parseInt(process.env.OVERDUE_ESCALATION_DAYS || "3", 10),
     LOG_LEVEL: process.env.LOG_LEVEL || "info",
 };
 

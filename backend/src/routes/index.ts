@@ -34,6 +34,7 @@ import {
 import { getNearby } from "../controllers/DiscoveryController";
 import { addReview, getUserReviews } from "../controllers/ReviewController";
 import { getMessages, sendMessage } from "../controllers/ChatController";
+import { getNotifications, readAllNotifications, readNotification } from "../controllers/NotificationController";
 
 const router = Router();
 const requestIdParams = validate(schemas.idParam("requestId"), "params");
@@ -118,6 +119,11 @@ router.post(
     validate(schemas.sendMessageSchema),
     sendMessage
 );
+
+// ---- Notifications (own only) ----
+router.get("/notifications", requireAuth, validate(schemas.listNotificationsSchema, "query"), getNotifications);
+router.post("/notifications/read-all", requireAuth, readAllNotifications);
+router.post("/notifications/:notificationId/read", requireAuth, validate(schemas.idParam("notificationId"), "params"), readNotification);
 
 // ---- Reviews ----
 router.post("/reviews", requireAuth, validate(schemas.createReviewSchema), addReview);

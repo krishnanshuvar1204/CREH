@@ -8,7 +8,7 @@ import { env } from "./config/env";
 import { logger } from "./lib/logger";
 import { AppDataSource } from "./data-source";
 import routes from "./routes";
-import { markOverdueRequests } from "./services/requestService";
+import { startFallbackTimer, startWorkers } from "./queue/worker";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler";
 
 const app = express();
@@ -45,11 +45,11 @@ AppDataSource.initialize()
         logger.info("Data source initialized");
         app.listen(env.PORT, () => logger.info(`Server is running on port ${env.PORT}`));
 
-        // P4-05: flag loans past their due date. Phase 5 replaces this timer with a BullMQ repeatable job.
-        if (env.OVERDUE_SWEEP_MINUTES > 0) {
-            const sweep = () => markOverdueRequests().catch((err) => logger.error({ err }, "Overdue sweep failed"));
-            void sweep();
-            setInterval(sweep, env.OVERDUE_SWEEP_MINUTES * 60_000).unref();
+        // Phase 5: reminders and email delivery run on BullMQ. In production run `npm run worker` separately
+        // (EMBED_WORKER=false); without Redis (QUEUE_ENABLED=false) a plain timer does the sweep.
+        if (!env.QUEUE_ENABLED) startFallbackTimer();
+        else if (env.EMBED_WORKER) {
+            startWorkers().catch((err) => logger.error({ err }, "Could not start notification workers (is Redis running?)"));
         }
     })
     .catch((err) => {

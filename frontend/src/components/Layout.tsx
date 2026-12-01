@@ -1,7 +1,8 @@
 import { Outlet, Link, useNavigate } from "react-router-dom";
-import { HeartHandshake, User, Bell, Map, MailWarning } from "lucide-react";
+import { HeartHandshake, User, Map, MailWarning } from "lucide-react";
 import { useAuthStore } from "../stores/authStore";
 import { signOut } from "../lib/api";
+import NotificationBell from "./NotificationBell";
 
 export default function Layout() {
   const token = useAuthStore((st) => st.token);
@@ -25,11 +26,8 @@ export default function Layout() {
                 <Map className="w-5 h-5" />
                 <span className="hidden sm:inline">Discover</span>
               </Link>
-              <button className="text-gray-600 hover:text-emerald-600 relative">
-                <Bell className="w-5 h-5" />
-                <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] rounded-full w-4 h-4 flex items-center justify-center">2</span>
-              </button>
-              
+              {token && <NotificationBell />}
+
               {token ? (
                 <div className="flex items-center space-x-4">
                   <Link to="/profile" className="text-gray-600 hover:text-emerald-600" aria-label="Dashboard" title="Dashboard">

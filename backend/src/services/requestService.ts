@@ -1,4 +1,4 @@
-import { EntityManager } from "typeorm";
+import { EntityManager, In } from "typeorm";
 import { AppDataSource } from "../data-source";
 import { Request, RequestStatus } from "../entity/Request";
 import { Resource, ResourceAvailability, ResourceType } from "../entity/Resource";
@@ -7,6 +7,9 @@ import { User, UserRole } from "../entity/User";
 import { withObfuscatedLocation } from "../lib/geo";
 import { logger } from "../lib/logger";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors";
+import { NotificationType as N } from "../entity/Notification";
+import { scheduleDueSoon } from "../queue/queues";
+import { notify } from "./notificationService";
 import { Action, Actor, transition } from "./requestStateMachine";
 
 const requests = () => AppDataSource.getRepository(Request);
@@ -27,6 +30,14 @@ const loadRequest = async (id: number): Promise<Request> => {
 
 const isOwner = (r: Request, userId: number) => r.resource.owner.id === userId;
 const isRequester = (r: Request, userId: number) => r.requester.id === userId;
+
+// ---- Notifications (P5-04) ----
+// Emitted after the transaction commits. `notify` never throws, so a notification problem cannot undo an action.
+const titleOf = (r: Request) => r.resource.title;
+const notifyRequester = (r: Request, type: N, title: string, body: string) =>
+    notify({ userId: r.requester.id, type, title, body, requestId: r.id });
+const notifyOwner = (r: Request, type: N, title: string, body: string) =>
+    notify({ userId: r.resource.owner.id, type, title, body, requestId: r.id });
 
 const startOfUtcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
@@ -70,7 +81,7 @@ export const createRequest = async (userId: number, input: CreateRequestInput) =
     });
     if (duplicate) throw conflict("You already have a pending request for this resource");
 
-    return requests().save(
+    const saved = await requests().save(
         requests().create({
             resource: { id: resource.id } as Resource,
             owner: { id: resource.owner.id } as User,
@@ -81,6 +92,15 @@ export const createRequest = async (userId: number, input: CreateRequestInput) =
             security_deposit_amount: input.security_deposit_amount || null,
         })
     );
+    const requester = await AppDataSource.getRepository(User).findOneBy({ id: userId });
+    await notify({
+        userId: resource.owner.id,
+        type: N.REQUEST_NEW,
+        title: `New request for ${resource.title}`,
+        body: `${requester?.name ?? "Someone"} would like to ${donation ? "take" : "borrow"} "${resource.title}". Open your dashboard to approve or decline.`,
+        requestId: saved.id,
+    });
+    return saved;
 };
 
 // ---- Locking helpers (P4-03) ----
@@ -127,8 +147,9 @@ const act = async (
 };
 
 // Owner approves a pending request. Exactly one request per item can win (P4-03).
-export const approveRequest = (userId: number, requestId: number) =>
-    act(userId, requestId, "approve", async ({ em, request, resource, next }) => {
+export const approveRequest = async (userId: number, requestId: number) => {
+    const supersededIds: number[] = [];
+    const result = await act(userId, requestId, "approve", async ({ em, request, resource, next }) => {
         if (resource.deleted_at) throw conflict("This item has been removed");
         if (resource.availability !== ResourceAvailability.AVAILABLE) throw conflict("This item is no longer available");
 
@@ -137,7 +158,7 @@ export const approveRequest = (userId: number, requestId: number) =>
         await em.save(request);
         await em.update(Resource, { id: resource.id }, { availability: ResourceAvailability.RESERVED });
         // Everyone else waiting for this item is told it went elsewhere.
-        await em
+        const res = await em
             .createQueryBuilder()
             .update(Request)
             .set({ status: RequestStatus.SUPERSEDED })
@@ -146,18 +167,45 @@ export const approveRequest = (userId: number, requestId: number) =>
                 s: RequestStatus.PENDING,
                 id: request.id,
             })
+            .returning("id")
             .execute();
+        supersededIds.push(...(res.raw as { id: number }[]).map((x) => x.id));
     });
+    await notifyRequester(
+        result,
+        N.REQUEST_APPROVED,
+        `Request approved: ${titleOf(result)}`,
+        `${result.resource.owner.name} approved your request for "${titleOf(result)}". Open your dashboard to see the exact pickup spot.`
+    );
+    if (supersededIds.length) {
+        const others = await requests().find({ where: { id: In(supersededIds) }, relations: ["resource", "requester"] });
+        await Promise.all(
+            others.map((o) =>
+                notify({
+                    userId: o.requester.id,
+                    type: N.REQUEST_SUPERSEDED,
+                    title: `Item went to someone else: ${o.resource.title}`,
+                    body: `"${o.resource.title}" was approved for another borrower. You can ask again if it becomes available.`,
+                    requestId: o.id,
+                })
+            )
+        );
+    }
+    return result;
+};
 
-export const rejectRequest = (userId: number, requestId: number) =>
-    act(userId, requestId, "reject", async ({ em, request, next }) => {
+export const rejectRequest = async (userId: number, requestId: number) => {
+    const r = await act(userId, requestId, "reject", async ({ em, request, next }) => {
         request.status = next();
         await em.save(request);
     });
+    await notifyRequester(r, N.REQUEST_REJECTED, `Request declined: ${titleOf(r)}`, `${r.resource.owner.name} declined your request for "${titleOf(r)}".`);
+    return r;
+};
 
 // Requester withdraws (PENDING or APPROVED); the owner may also cancel an APPROVED request.
-export const cancelRequest = (userId: number, requestId: number) =>
-    act(userId, requestId, "cancel", async ({ em, request, resource, next }) => {
+export const cancelRequest = async (userId: number, requestId: number) => {
+    const r = await act(userId, requestId, "cancel", async ({ em, request, resource, next }) => {
         const wasApproved = request.status === RequestStatus.APPROVED;
         request.status = next();
         if (request.deposit_paid) request.deposit_paid = false; // mock deposit goes back
@@ -166,6 +214,15 @@ export const cancelRequest = (userId: number, requestId: number) =>
             await em.update(Resource, { id: resource.id }, { availability: ResourceAvailability.AVAILABLE });
         }
     });
+    const byOwner = isOwner(r, userId);
+    const title = `Request cancelled: ${titleOf(r)}`;
+    if (byOwner) {
+        await notifyRequester(r, N.REQUEST_CANCELLED, title, `${r.resource.owner.name} cancelled the approved request for "${titleOf(r)}".`);
+    } else {
+        await notifyOwner(r, N.REQUEST_CANCELLED, title, `${r.requester.name} cancelled their request for "${titleOf(r)}".`);
+    }
+    return r;
+};
 
 // Requester pays the optional (mock) deposit once approved.
 export const payDeposit = async (userId: number, requestId: number) => {
@@ -175,12 +232,14 @@ export const payDeposit = async (userId: number, requestId: number) => {
     if (!Number(r.security_deposit_amount)) throw badRequest("This request has no deposit");
     if (r.deposit_paid) throw conflict("Deposit already paid");
     r.deposit_paid = true;
-    return requests().save(r);
+    const saved = await requests().save(r);
+    await notifyOwner(r, N.DEPOSIT_PAID, `Deposit paid: ${titleOf(r)}`, `${r.requester.name} paid the deposit for "${titleOf(r)}". You can confirm the pickup when you hand it over.`);
+    return saved;
 };
 
 // Owner confirms the handover. Loans become ACTIVE with a due date; donations are done (P4-04).
-export const pickupRequest = (userId: number, requestId: number) =>
-    act(userId, requestId, "pickup", async ({ em, request, resource, actor }) => {
+export const pickupRequest = async (userId: number, requestId: number) => {
+    const r = await act(userId, requestId, "pickup", async ({ em, request, resource, actor }) => {
         if (Number(request.security_deposit_amount) > 0 && !request.deposit_paid) {
             throw conflict("The borrower has not paid the deposit yet");
         }
@@ -201,14 +260,30 @@ export const pickupRequest = (userId: number, requestId: number) =>
         await em.save(request);
         await em.update(Resource, { id: resource.id }, { availability: ResourceAvailability.BORROWED });
     });
+    if (r.status === RequestStatus.COMPLETED) {
+        await notifyRequester(r, N.PICKUP_CONFIRMED, `Handed over: ${titleOf(r)}`, `${r.resource.owner.name} confirmed the handover of "${titleOf(r)}". Enjoy it!`);
+    } else {
+        await notifyRequester(
+            r,
+            N.PICKUP_CONFIRMED,
+            `Pickup confirmed: ${titleOf(r)}`,
+            `${r.resource.owner.name} confirmed you have "${titleOf(r)}". Please return it by ${r.due_date?.toISOString().slice(0, 10)}.`
+        );
+        if (r.due_date) await scheduleDueSoon(r.id, r.due_date);
+    }
+    return r;
+};
 
 // Requester hands the item back.
-export const returnResource = (userId: number, requestId: number) =>
-    act(userId, requestId, "return", async ({ em, request, next }) => {
+export const returnResource = async (userId: number, requestId: number) => {
+    const r = await act(userId, requestId, "return", async ({ em, request, next }) => {
         request.status = next();
         request.returned_at = new Date();
         await em.save(request);
     });
+    await notifyOwner(r, N.RETURN_SUBMITTED, `Returned: ${titleOf(r)}`, `${r.requester.name} says "${titleOf(r)}" has been returned. Please confirm it or report an issue.`);
+    return r;
+};
 
 // Owner confirms the return is fine, or raises a dispute.
 export const ownerReviewReturn = async (userId: number, requestId: number, isOk: boolean, reason?: string) => {
@@ -228,6 +303,11 @@ export const ownerReviewReturn = async (userId: number, requestId: number, isOk:
             );
         }
     });
+    if (isOk) {
+        await notifyRequester(request, N.RETURN_CONFIRMED, `Exchange completed: ${titleOf(request)}`, `${request.resource.owner.name} confirmed the return of "${titleOf(request)}". Thank you!`);
+    } else {
+        await notifyRequester(request, N.DISPUTE_OPENED, `Issue reported: ${titleOf(request)}`, `${request.resource.owner.name} reported a problem with the return of "${titleOf(request)}". An admin will review it.`);
+    }
     return {
         message: isOk ? "Returned OK. Deposit refunded to requester." : "Ticket raised. Admin will review.",
         request,
@@ -243,7 +323,7 @@ export const resolveDispute = async (disputeId: number, refundRequester: boolean
     if (!dispute) throw notFound("Dispute not found");
     if (dispute.status !== "OPEN") throw conflict("Dispute is already resolved");
 
-    return AppDataSource.transaction(async (em) => {
+    const result = await AppDataSource.transaction(async (em) => {
         const resource = await lockResource(em, dispute.request.resource.id);
         const r = await lockRequest(em, dispute.request.id);
         r.status = transition(refundRequester ? "resolve_refund" : "resolve_to_owner", "admin", r.status);
@@ -260,11 +340,19 @@ export const resolveDispute = async (disputeId: number, refundRequester: boolean
         );
         return { message: "Dispute resolved", dispute };
     });
+    const r = await loadRequest(dispute.request.id);
+    const outcome = refundRequester ? "in favour of the borrower" : "in favour of the owner";
+    const body = `An admin resolved the dispute over "${titleOf(r)}" ${outcome}.`;
+    await Promise.all([
+        notifyRequester(r, N.DISPUTE_RESOLVED, `Dispute resolved: ${titleOf(r)}`, body),
+        notifyOwner(r, N.DISPUTE_RESOLVED, `Dispute resolved: ${titleOf(r)}`, body),
+    ]);
+    return result;
 };
 
 // ---- Overdue sweep (P4-05) ----
-// Flags live loans past their due date. Idempotent; the scheduler in index.ts calls it periodically, and
-// Phase 5 can hook reminders/notifications onto the returned ids.
+// Flags live loans past their due date. Idempotent; called by the Phase 5 reminder sweep (services/reminderService.ts),
+// which notifies both parties for the returned ids.
 export const markOverdueRequests = async (now: Date = new Date()): Promise<number[]> => {
     const rows: { id: number }[] = await requests()
         .createQueryBuilder()

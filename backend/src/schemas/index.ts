@@ -169,3 +169,13 @@ export const sendMessageSchema = z
         imageBase64: imageData.nullish(),
     })
     .refine((v) => (v.text && v.text.trim()) || v.imageBase64, { message: "Message must have text or an image" });
+
+// ---- Notifications ----
+export const listNotificationsSchema = z.object({
+    unread: z
+        .enum(["true", "false", "1", "0"])
+        .optional()
+        .transform((v) => v === "true" || v === "1"),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    offset: z.coerce.number().int().min(0).default(0),
+});
