@@ -1,0 +1,72 @@
+import { RequestStatus as S } from "../entity/Request";
+import { conflict, forbidden } from "../lib/errors";
+
+// The single source of truth for the exchange lifecycle (P4-01). Every status change goes through `transition()`.
+//
+//   PENDING --approve--> APPROVED --pickup--> ACTIVE --return--> RETURNED_PENDING_REVIEW --confirm--> COMPLETED
+//      |  \--reject--> REJECTED     |  \                 |                          \--report--> DISPUTED --resolve--> RESOLVED_*
+//      |  \--cancel--> CANCELLED    |   \--(donation)--> COMPLETED
+//      \--(another approved)--> SUPERSEDED               \--(past due_date)--> OVERDUE --return--> RETURNED_PENDING_REVIEW
+//
+// Deposit/dispute stays an optional layer (D-001): a request with no deposit simply never pays one.
+
+export type Actor = "owner" | "requester" | "admin" | "system";
+
+export type Action =
+    | "approve"
+    | "reject"
+    | "cancel"
+    | "pickup"
+    | "pickup_donation"
+    | "return"
+    | "confirm_return"
+    | "report_issue"
+    | "resolve_refund"
+    | "resolve_to_owner"
+    | "mark_overdue";
+
+interface Rule {
+    action: Action;
+    actor: Actor;
+    from: S[];
+    to: S;
+}
+
+export const RULES: Rule[] = [
+    { action: "approve", actor: "owner", from: [S.PENDING], to: S.APPROVED },
+    { action: "reject", actor: "owner", from: [S.PENDING], to: S.REJECTED },
+    { action: "cancel", actor: "requester", from: [S.PENDING, S.APPROVED], to: S.CANCELLED },
+    { action: "cancel", actor: "owner", from: [S.APPROVED], to: S.CANCELLED },
+    { action: "pickup", actor: "owner", from: [S.APPROVED], to: S.ACTIVE },
+    { action: "pickup_donation", actor: "owner", from: [S.APPROVED], to: S.COMPLETED }, // P4-04: donations skip return
+    { action: "return", actor: "requester", from: [S.ACTIVE, S.OVERDUE], to: S.RETURNED_PENDING_REVIEW },
+    { action: "confirm_return", actor: "owner", from: [S.RETURNED_PENDING_REVIEW], to: S.COMPLETED },
+    { action: "report_issue", actor: "owner", from: [S.RETURNED_PENDING_REVIEW], to: S.DISPUTED },
+    { action: "resolve_refund", actor: "admin", from: [S.DISPUTED], to: S.RESOLVED_REFUNDED },
+    { action: "resolve_to_owner", actor: "admin", from: [S.DISPUTED], to: S.RESOLVED_PAID_TO_OWNER },
+    { action: "mark_overdue", actor: "system", from: [S.ACTIVE], to: S.OVERDUE },
+];
+
+// Statuses in which an exchange occupies the item (at most one request per item may be in one of these).
+export const OCCUPYING: S[] = [S.APPROVED, S.ACTIVE, S.OVERDUE, S.RETURNED_PENDING_REVIEW, S.DISPUTED];
+
+// Statuses that end the story of a request.
+export const TERMINAL: S[] = [
+    S.REJECTED,
+    S.CANCELLED,
+    S.SUPERSEDED,
+    S.COMPLETED,
+    S.RESOLVED_REFUNDED,
+    S.RESOLVED_PAID_TO_OWNER,
+];
+
+/** Returns the next status, or throws 403 (wrong actor) / 409 (wrong current state). */
+export const transition = (action: Action, actor: Actor, current: S): S => {
+    const forAction = RULES.filter((r) => r.action === action);
+    const rule = forAction.find((r) => r.actor === actor && r.from.includes(current));
+    if (rule) return rule.to;
+
+    if (!forAction.some((r) => r.actor === actor)) throw forbidden(`Only the ${forAction[0]?.actor} can do that`);
+    const allowed = [...new Set(forAction.filter((r) => r.actor === actor).flatMap((r) => r.from))];
+    throw conflict(`Request is ${current}; this needs ${allowed.join(" or ")}`);
+};

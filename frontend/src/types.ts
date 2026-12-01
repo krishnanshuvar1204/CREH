@@ -41,9 +41,12 @@ export interface DiscoveryResponse {
 
 export type RequestStatus =
   | "PENDING"
-  | "ACCEPTED"
+  | "APPROVED"
   | "REJECTED"
+  | "CANCELLED"
+  | "SUPERSEDED"
   | "ACTIVE"
+  | "OVERDUE"
   | "RETURNED_PENDING_REVIEW"
   | "COMPLETED"
   | "DISPUTED"
@@ -55,6 +58,12 @@ export interface ExchangeRequest {
   status: RequestStatus;
   security_deposit_amount: number | null;
   deposit_paid: boolean;
+  requested_start: string | null;
+  requested_end: string | null;
+  due_date: string | null;
+  approved_at: string | null;
+  picked_up_at: string | null;
+  returned_at: string | null;
   created_at: string;
   resource: Resource & { owner: PublicUser };
   requester: PublicUser;

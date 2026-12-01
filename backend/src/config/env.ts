@@ -35,6 +35,8 @@ export const env = {
     // Dev-only helpers (e.g. POST /api/resources/seed) are mounted only when true.
     ENABLE_DEV_ROUTES:
         (process.env.ENABLE_DEV_ROUTES ?? (process.env.NODE_ENV === "production" ? "false" : "true")) === "true",
+    // Minutes between overdue sweeps (Phase 4); 0 disables the timer.
+    OVERDUE_SWEEP_MINUTES: parseInt(process.env.OVERDUE_SWEEP_MINUTES || "15", 10),
     LOG_LEVEL: process.env.LOG_LEVEL || "info",
 };
 

@@ -82,6 +82,15 @@ export const mockDiscovery = (q: {
 };
 
 const now = () => new Date().toISOString();
+const dayIso = (offset: number) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
+const mockDates = (startOffset: number, endOffset: number) => ({
+  requested_start: dayIso(startOffset),
+  requested_end: dayIso(endOffset),
+  due_date: null,
+  approved_at: null,
+  picked_up_at: null,
+  returned_at: null,
+});
 
 // Requests for the signed-in user: one they are borrowing, one they are lending.
 export const mockRequests = (userId: number, userName: string): ExchangeRequest[] => {
@@ -89,9 +98,10 @@ export const mockRequests = (userId: number, userName: string): ExchangeRequest[
   return [
     {
       id: 9001,
-      status: "ACCEPTED",
+      status: "APPROVED",
       security_deposit_amount: 50,
       deposit_paid: false,
+      ...mockDates(1, 4),
       created_at: now(),
       resource: drill,
       requester: { id: userId, name: userName },
@@ -99,8 +109,9 @@ export const mockRequests = (userId: number, userName: string): ExchangeRequest[
     {
       id: 9002,
       status: "PENDING",
-      security_deposit_amount: 40,
+      security_deposit_amount: null,
       deposit_paid: false,
+      ...mockDates(2, 5),
       created_at: now(),
       resource: { ...tent, owner: { id: userId, name: userName } },
       requester: { id: 9003, name: "Carol" },

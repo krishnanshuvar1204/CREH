@@ -98,8 +98,9 @@ export const updateResource = async (userId: number, id: number, input: UpdateRe
 };
 
 const OPEN_EXCHANGE: RequestStatus[] = [
-    RequestStatus.ACCEPTED,
+    RequestStatus.APPROVED,
     RequestStatus.ACTIVE,
+    RequestStatus.OVERDUE,
     RequestStatus.RETURNED_PENDING_REVIEW,
     RequestStatus.DISPUTED,
 ];

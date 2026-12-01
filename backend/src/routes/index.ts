@@ -19,12 +19,15 @@ import {
     updateResource,
 } from "../controllers/ResourceController";
 import {
-    acceptRequest,
+    approveRequest,
+    cancelRequest,
     createRequest,
     getDisputes,
     getMyRequests,
     ownerReviewReturn,
+    pickupRequest,
     processPayment,
+    rejectRequest,
     resolveDispute,
     returnResource,
 } from "../controllers/RequestController";
@@ -90,9 +93,12 @@ router.post("/users/me/verify-community", requireAuth, validate(schemas.communit
 router.get("/users/me/resources", requireAuth, getMyResources);
 router.get("/users/me/requests", requireAuth, getMyRequests);
 
-// ---- Requests / escrow lifecycle ----
+// ---- Requests / exchange lifecycle (state table: services/requestStateMachine.ts) ----
 router.post("/requests", requireAuth, requireVerified, validate(schemas.createRequestSchema), createRequest);
-router.post("/requests/:requestId/accept", requireAuth, requestIdParams, acceptRequest);
+router.post("/requests/:requestId/approve", requireAuth, requestIdParams, approveRequest);
+router.post("/requests/:requestId/reject", requireAuth, requestIdParams, rejectRequest);
+router.post("/requests/:requestId/cancel", requireAuth, requestIdParams, cancelRequest);
+router.post("/requests/:requestId/pickup", requireAuth, requestIdParams, pickupRequest);
 router.post("/requests/:requestId/pay", requireAuth, requestIdParams, processPayment);
 router.post("/requests/:requestId/return", requireAuth, requestIdParams, returnResource);
 router.post(

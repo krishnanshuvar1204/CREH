@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  CalendarDays,
+  MapPin,
+  PackageCheck,
+  X,
   CreditCard,
   Package,
   Star,
@@ -33,13 +37,28 @@ type Tab = "borrowing" | "lending" | "items";
 
 const statusStyle: Record<string, { label: string; cls: string }> = {
   PENDING: { label: "Awaiting owner", cls: "bg-amber-100 text-amber-900" },
-  ACCEPTED: { label: "Accepted · pay deposit", cls: "bg-sky-100 text-sky-900" },
+  APPROVED: { label: "Approved · arrange pickup", cls: "bg-sky-100 text-sky-900" },
   ACTIVE: { label: "In use", cls: "bg-emerald-100 text-emerald-900" },
+  OVERDUE: { label: "Overdue", cls: "bg-red-100 text-red-800" },
+  CANCELLED: { label: "Cancelled", cls: "bg-slate-100 text-slate-600" },
+  SUPERSEDED: { label: "Item went to someone else", cls: "bg-slate-100 text-slate-600" },
   RETURNED_PENDING_REVIEW: { label: "Returned · in review", cls: "bg-violet-100 text-violet-900" },
   COMPLETED: { label: "Completed", cls: "bg-slate-100 text-slate-700" },
   REJECTED: { label: "Declined", cls: "bg-red-100 text-red-800" },
   DISPUTED: { label: "Disputed", cls: "bg-red-100 text-red-800" },
 };
+
+const fmtDate = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }) : "";
+
+// Who has to act next (drives the "needs your action" counter).
+const hasUnpaidDeposit = (r: any) => Number(r.security_deposit_amount) > 0 && !r.deposit_paid;
+const borrowerActs = (r: any) =>
+  (r.status === "APPROVED" && hasUnpaidDeposit(r)) || r.status === "ACTIVE" || r.status === "OVERDUE";
+const ownerActs = (r: any) =>
+  r.status === "PENDING" ||
+  r.status === "RETURNED_PENDING_REVIEW" ||
+  (r.status === "APPROVED" && !hasUnpaidDeposit(r));
 
 const prettyStatus = (s: string) =>
   statusStyle[s] ?? { label: s.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase()), cls: "bg-slate-100 text-slate-700" };
@@ -130,7 +149,11 @@ export default function DashboardPage() {
     }
   };
 
-  const handleAccept = (id: number) => act(id, "accept", "Request accepted. The borrower can now pay the deposit.");
+  const handleApprove = (id: number) => act(id, "approve", "Request approved. The exact pickup spot is now shared with the borrower.");
+  const handleReject = (id: number) => act(id, "reject", "Request declined.");
+  const handleCancel = (id: number) => act(id, "cancel", "Request cancelled.");
+  const handlePickup = (id: number, donation: boolean) =>
+    act(id, "pickup", donation ? "Handed over. This gift is complete." : "Handover confirmed. The loan is now active.");
   const handlePay = (id: number) => act(id, "pay", "Deposit paid. Your escrow is secured.");
   const handleReturn = (id: number) => act(id, "return", "Marked as returned. The owner will review it.");
   const handleConfirmOk = (id: number) => act(id, "review-return", "Return confirmed. Deposit released.", { isOk: true, reason: "" });
@@ -188,8 +211,7 @@ export default function DashboardPage() {
   const myBorrowing = requests.filter((r: any) => r.requester.id === user.id);
   const myLending = requests.filter((r: any) => r.resource.owner.id === user.id);
   const needsAction =
-    myBorrowing.filter((r) => r.status === "ACCEPTED").length +
-    myLending.filter((r) => r.status === "PENDING" || r.status === "RETURNED_PENDING_REVIEW").length;
+    myBorrowing.filter(borrowerActs).length + myLending.filter(ownerActs).length;
   const initial = (user.name || "?").trim().charAt(0).toUpperCase();
 
   const tabs: { id: Tab; label: string; count: number; icon: any }[] = [
@@ -205,7 +227,12 @@ export default function DashboardPage() {
 
   const RequestCard = ({ req, role }: { req: any; role: "borrower" | "owner" }) => {
     const busy = busyId === req.id;
-    const chatOk = req.status !== "PENDING" && req.status !== "REJECTED";
+    const chatOk = !["PENDING", "REJECTED", "CANCELLED", "SUPERSEDED"].includes(req.status);
+    const hasDeposit = Number(req.security_deposit_amount) > 0;
+    const isDonation = !!req.resource.is_donation;
+    const coords: [number, number] | undefined = req.resource.location?.coordinates;
+    const showPickup =
+      role === "borrower" && !!coords && ["APPROVED", "ACTIVE", "OVERDUE", "RETURNED_PENDING_REVIEW"].includes(req.status);
     return (
       <li className="rounded-2xl bg-white p-5 ring-1 ring-ink/10 transition duration-300 hover:shadow-[0_16px_32px_-20px_rgba(11,42,34,0.35)]">
         <div className="flex items-start justify-between gap-4">
@@ -223,28 +250,86 @@ export default function DashboardPage() {
           <StatusPill status={req.status} />
         </div>
 
+        {(req.requested_start || req.due_date || hasDeposit || showPickup) && (
+          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600">
+            {req.requested_start && (
+              <span className="flex items-center gap-1.5">
+                <CalendarDays className="size-4 text-emerald-700" />
+                {fmtDate(req.requested_start)} – {fmtDate(req.requested_end)}
+              </span>
+            )}
+            {req.due_date && (
+              <span className={`flex items-center gap-1.5 font-semibold ${req.status === "OVERDUE" ? "text-red-700" : ""}`}>
+                <Clock className="size-4" /> Due {fmtDate(req.due_date)}
+              </span>
+            )}
+            {hasDeposit && (
+              <span className="flex items-center gap-1.5">
+                <CreditCard className="size-4 text-emerald-700" /> ${Number(req.security_deposit_amount)} deposit
+                {req.deposit_paid ? " · paid" : " · unpaid"}
+              </span>
+            )}
+            {showPickup && (
+              <a
+                href={`https://www.google.com/maps?q=${coords![1]},${coords![0]}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1.5 font-semibold text-emerald-700 underline underline-offset-2"
+              >
+                <MapPin className="size-4" /> Exact pickup spot
+              </a>
+            )}
+          </div>
+        )}
+
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-ink/5 pt-4">
           {chatOk && (
             <button onClick={() => setActiveChat(req)} className={btnGhost}>
               <MessageCircle className="size-4" /> Chat
             </button>
           )}
-          {role === "borrower" && req.status === "ACCEPTED" && (
-            <button disabled={busy} onClick={() => handlePay(req.id)} className={btnPrimary}>
-              {busy ? <Loader2 className="size-4 animate-spin" /> : <CreditCard className="size-4" />}
-              Pay deposit (${req.security_deposit_amount || 50})
+          {role === "borrower" && (req.status === "PENDING" || req.status === "APPROVED") && (
+            <button disabled={busy} onClick={() => handleCancel(req.id)} className={btnGhost}>
+              <X className="size-4" /> Cancel request
             </button>
           )}
-          {role === "borrower" && req.status === "ACTIVE" && (
+          {role === "borrower" && req.status === "APPROVED" && hasDeposit && !req.deposit_paid && (
+            <button disabled={busy} onClick={() => handlePay(req.id)} className={btnPrimary}>
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <CreditCard className="size-4" />}
+              Pay deposit (${Number(req.security_deposit_amount)})
+            </button>
+          )}
+          {role === "borrower" && (req.status === "ACTIVE" || req.status === "OVERDUE") && (
             <button disabled={busy} onClick={() => handleReturn(req.id)} className={btnPrimary}>
               {busy ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle className="size-4" />}
               Return item
             </button>
           )}
           {role === "owner" && req.status === "PENDING" && (
-            <button disabled={busy} onClick={() => handleAccept(req.id)} className={btnPrimary}>
-              {busy && <Loader2 className="size-4 animate-spin" />} Accept request
-            </button>
+            <>
+              <button disabled={busy} onClick={() => handleReject(req.id)} className={btnGhost}>
+                Decline
+              </button>
+              <button disabled={busy} onClick={() => handleApprove(req.id)} className={btnPrimary}>
+                {busy && <Loader2 className="size-4 animate-spin" />} Approve request
+              </button>
+            </>
+          )}
+          {role === "owner" && req.status === "APPROVED" && (
+            <>
+              <button disabled={busy} onClick={() => handleCancel(req.id)} className={btnGhost}>
+                <X className="size-4" /> Cancel
+              </button>
+              <button
+                disabled={busy || hasUnpaidDeposit(req)}
+                onClick={() => handlePickup(req.id, isDonation)}
+                title={hasUnpaidDeposit(req) ? "Waiting for the borrower to pay the deposit" : undefined}
+                className={btnPrimary}
+              >
+                {busy ? <Loader2 className="size-4 animate-spin" /> : <PackageCheck className="size-4" />}
+                {isDonation ? "Confirm handover" : "Confirm pickup"}
+              </button>
+            </>
           )}
           {role === "owner" && req.status === "RETURNED_PENDING_REVIEW" && (
             <>

@@ -21,8 +21,9 @@ docker compose up -d
 cd backend
 cp .env.example .env            # then set JWT_SECRET (see the comment in the file)
 npm install
-npm run migration:run           # creates the schema; synchronize is OFF
+npm run db:setup                # enables PostGIS and builds the schema from the entities
 npm run seed                    # admin + test users and sample items
+npm run seed:discovery          # optional: listings at known distances for discovery checks
 npm run dev                     # http://localhost:5000  (health: /api/health)
 
 # 3. Frontend (new terminal)
@@ -32,7 +33,12 @@ npm install
 npm run dev                     # http://localhost:5173
 ```
 
-**Already have a dev database created by an older version of this repo** (schema auto-synced, no migrations table)? The baseline migration will fail because the tables exist. Easiest fix: drop and recreate the database, then run the steps above. Seed data is disposable.
+### Database setup
+The schema is built directly from the TypeORM entities by `npm run db:setup` (TypeORM `synchronize`, plus `CREATE EXTENSION postgis`). It is safe to re-run: it only creates what is missing.
+
+- **Start over from scratch:** `npm run db:setup -- --reset` drops every table first (**destroys all data**), then re-run `npm run seed`.
+- **Connection:** `DB_*` values in `backend/.env` must match the database. The defaults in `.env.example` match `docker-compose.yml` (`postgres` / `postgres`, database `creh`).
+- **Migrations are not used.** The files in `backend/src/migration/` are the old history and are not run by any setup step. Do not run `migration:run` against a database created by `db:setup`. `db:setup` is for local and disposable databases; before deploying to production, replace it with a generated baseline migration, because `synchronize` can drop columns when an entity changes.
 
 ### Test accounts (after `npm run seed`)
 | Role | Email | Password |
@@ -47,10 +53,10 @@ New registrations must verify their email before listing items or sending reques
 ## Scripts
 | Where | Command | What it does |
 |---|---|---|
-| backend | `npm run dev` | Start API with auto-reload |
+| backend | `npm run dev` | Start API with auto-reload (`ts-node-dev --files`, needed to load `src/types/express.d.ts`) |
+| backend | `npm run db:setup` | Create the extension and schema from the entities (`-- --reset` drops everything first) |
 | backend | `npm run typecheck` | TypeScript check (also `lint` alias) |
-| backend | `npm run migration:run` / `migration:revert` | Apply / roll back migrations |
-| backend | `npm run migration:generate -- src/migration/Name` | Generate a migration from entity changes |
+| backend | `npm run migration:*` | Legacy migration commands, not part of the current setup |
 | backend | `npm run seed` | Insert sample data |
 | backend | `npm run seed:discovery [lat lng]` | Add `[P3]` listings at known distances for discovery checks |
 | frontend | `npm run dev` / `build` / `lint` | Dev server, production build, oxlint |
@@ -63,7 +69,7 @@ All routes are under `/api`. Everything except register, login, refresh, logout,
 | Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/verify`, `POST /auth/verify/resend` |
 | Users | `GET/PATCH /users/me`, `PUT /users/me/location`, `POST /users/me/verify-community` |
 | Resources | `GET /discovery/nearby?lat&lng&radius_m&category&availability&sort&limit&offset`, `POST /resources`, `GET /users/me/resources` |
-| Requests | `POST /requests`, `GET /users/me/requests`, `POST /requests/:id/{accept,pay,return,review-return}` |
+| Requests | `POST /requests` (with `requested_start`/`requested_end`), `GET /users/me/requests`, `POST /requests/:id/{approve,reject,cancel,pickup,pay,return,review-return}` |
 | Chat | `GET/POST /requests/:id/messages` (participants; admins only for disputed exchanges) |
 | Reviews | `POST /reviews`, `GET /users/:id/reviews` |
 | Admin | `GET /disputes`, `POST /disputes/:id/resolve` |
@@ -89,12 +95,13 @@ CREH/
 │   ├── middleware/            # auth, validation, error handling
 │   ├── routes/                # route table
 │   ├── controllers/           # thin HTTP handlers
-│   ├── services/              # business rules (requests, resources, tokens, verification, users, image storage)
+│   ├── services/              # business rules (requests + requestStateMachine, resources, tokens, verification, users, image storage)
 │   ├── adapters/              # third-party seams: email (console/Resend), geocoder (Mapbox/none)
 │   ├── schemas/               # Zod request schemas
 │   ├── entity/                # TypeORM models
-│   ├── migration/             # schema migrations
-│   └── seed.ts
+│   ├── migration/             # legacy migrations (unused; schema comes from db:setup)
+│   ├── dbSetup.ts             # fresh-database bootstrap
+│   └── seed.ts, seedDiscovery.ts
 └── frontend/src/
     ├── lib/api.ts             # axios instance (auth header, 401 handling)
     ├── stores/authStore.ts    # session state
@@ -103,5 +110,7 @@ CREH/
     └── types.ts
 ```
 
-## Current exchange lifecycle
-`PENDING -> ACCEPTED -> ACTIVE -> RETURNED_PENDING_REVIEW -> COMPLETED`, or `-> DISPUTED -> RESOLVED_REFUNDED / RESOLVED_PAID_TO_OWNER`. Each transition is restricted to the right party (owner, requester or admin) and the right current state. This will be reconciled with the PRD state machine in Phase 4.
+## Exchange lifecycle
+`PENDING -> APPROVED -> ACTIVE -> RETURNED_PENDING_REVIEW -> COMPLETED`, or `-> DISPUTED -> RESOLVED_REFUNDED / RESOLVED_PAID_TO_OWNER`. A pending request can also end as `REJECTED` or `CANCELLED`, or become `SUPERSEDED` when another request for the same item is approved first. An `ACTIVE` loan past its due date is flagged `OVERDUE` by a periodic sweep (`OVERDUE_SWEEP_MINUTES`). Donations go from `APPROVED` straight to `COMPLETED` on pickup. A security deposit is optional (mock).
+
+Every transition is defined once in `backend/src/services/requestStateMachine.ts` (action, who may do it, from-state, to-state). Approval runs in a transaction that locks the item, so only one request per item can win. The exact pickup location is shown to the borrower from `APPROVED` onward.

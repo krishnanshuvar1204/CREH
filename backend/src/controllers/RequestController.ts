@@ -4,17 +4,28 @@ import * as requestService from "../services/requestService";
 const requestId = (req: Request): number => req.valid!.params.requestId;
 
 export const createRequest = async (req: Request, res: Response) => {
-    const { resourceId, security_deposit_amount } = req.valid!.body;
-    res.status(201).json(await requestService.createRequest(req.user!.id, resourceId, security_deposit_amount));
+    res.status(201).json(await requestService.createRequest(req.user!.id, req.valid!.body));
 };
 
-export const acceptRequest = async (req: Request, res: Response) => {
-    res.json(await requestService.acceptRequest(req.user!.id, requestId(req)));
+export const approveRequest = async (req: Request, res: Response) => {
+    res.json(await requestService.approveRequest(req.user!.id, requestId(req)));
+};
+
+export const rejectRequest = async (req: Request, res: Response) => {
+    res.json(await requestService.rejectRequest(req.user!.id, requestId(req)));
+};
+
+export const cancelRequest = async (req: Request, res: Response) => {
+    res.json(await requestService.cancelRequest(req.user!.id, requestId(req)));
+};
+
+export const pickupRequest = async (req: Request, res: Response) => {
+    res.json(await requestService.pickupRequest(req.user!.id, requestId(req)));
 };
 
 export const processPayment = async (req: Request, res: Response) => {
     const request = await requestService.payDeposit(req.user!.id, requestId(req));
-    res.json({ success: true, message: "Deposit paid. Item is now yours to use.", request });
+    res.json({ success: true, message: "Deposit paid. Collect the item from the owner.", request });
 };
 
 export const returnResource = async (req: Request, res: Response) => {

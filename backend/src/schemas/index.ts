@@ -131,10 +131,18 @@ export const seedNearMeSchema = z.object({
 });
 
 // ---- Requests ----
-export const createRequestSchema = z.object({
-    resourceId: id,
-    security_deposit_amount: z.coerce.number().min(0).max(100000).optional(),
-});
+// Dates are calendar days (YYYY-MM-DD or ISO). Window rules that depend on the item are checked in the service.
+export const createRequestSchema = z
+    .object({
+        resourceId: id,
+        requested_start: z.coerce.date().optional(),
+        requested_end: z.coerce.date().optional(),
+        security_deposit_amount: z.coerce.number().min(0).max(100000).optional(),
+    })
+    .refine((v) => !v.requested_start || !v.requested_end || v.requested_end >= v.requested_start, {
+        message: "requested_end must be on or after requested_start",
+        path: ["requested_end"],
+    });
 
 export const ownerReviewSchema = z.object({
     isOk: z.boolean(),

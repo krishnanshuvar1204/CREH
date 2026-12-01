@@ -4,7 +4,7 @@ import * as dotenv from "dotenv";
 
 dotenv.config();
 
-// Schema is managed exclusively through migrations (src/migration). `synchronize` stays off.
+// Schema is built from the entities via `npm run db:setup` (synchronize); the legacy migrations are not used.
 export const AppDataSource = new DataSource({
     type: "postgres",
     host: process.env.DB_HOST || "localhost",

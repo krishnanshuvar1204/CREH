@@ -4,8 +4,9 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Testing is manual - see docs/manual-tests/\" && exit 0",
-    "dev": "ts-node-dev src/index.ts",
+    "dev": "ts-node-dev --files src/index.ts",
     "start": "ts-node src/index.ts",
+    "db:setup": "ts-node src/dbSetup.ts",
     "seed": "ts-node src/seed.ts",
     "seed:discovery": "ts-node src/seedDiscovery.ts",
     "typecheck": "tsc --noEmit",

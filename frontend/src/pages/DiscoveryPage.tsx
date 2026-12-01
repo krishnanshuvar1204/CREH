@@ -16,7 +16,6 @@ import {
   Sprout,
   Gift,
   Clock,
-  Lock,
   ShieldCheck,
   Check,
   List,
@@ -99,6 +98,9 @@ export default function DiscoveryPage() {
   const [mobileView, setMobileView] = useState<"list" | "map">("list");
   const [requestStatus, setRequestStatus] = useState<RequestStatus>("idle");
   const [requestMessage, setRequestMessage] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [deposit, setDeposit] = useState("");
 
   const recenter = (lat: number, lng: number, zoom = 13) => {
     setOrigin({ lat, lng });
@@ -187,6 +189,10 @@ export default function DiscoveryPage() {
     setSelectedResource(resource);
     setRequestStatus("idle");
     setRequestMessage("");
+    const today = new Date().toISOString().slice(0, 10);
+    setStartDate(today);
+    setEndDate(today);
+    setDeposit("");
   }
 
   function closeDetail() {
@@ -199,14 +205,21 @@ export default function DiscoveryPage() {
       setRequestMessage("Please log in to send a request.");
       return;
     }
+    const donation = !!selectedResource.is_donation;
+    if (!donation && (!startDate || !endDate || endDate < startDate)) {
+      setRequestStatus("error");
+      setRequestMessage("Choose a start date and an end date on or after it.");
+      return;
+    }
     setRequestStatus("sending");
     try {
       await api.post("/requests", {
         resourceId: selectedResource.id,
-        security_deposit_amount: 50.0,
+        ...(donation ? {} : { requested_start: startDate, requested_end: endDate }),
+        ...(Number(deposit) > 0 ? { security_deposit_amount: Number(deposit) } : {}),
       });
       setRequestStatus("sent");
-      setRequestMessage("Request sent. Check your dashboard to pay the deposit once it’s accepted.");
+      setRequestMessage("Request sent. The owner will approve or decline it; track it on your dashboard.");
     } catch (e: any) {
       setRequestStatus("error");
       setRequestMessage(apiError(e, "We couldn’t send your request. Please try again."));
@@ -588,19 +601,58 @@ export default function DiscoveryPage() {
                 The pin shows an approximate area. The exact pickup spot is shared once the owner approves your request.
               </p>
 
-              <div className="flex items-start gap-3 rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-900/10">
-                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-emerald-600 text-white">
-                  <Lock className="size-4" />
-                </span>
-                <div>
-                  <h3 className="flex items-center gap-1.5 font-display text-base font-bold text-emerald-950">
-                    Deposit held in escrow <ShieldCheck className="size-4 text-emerald-700" />
-                  </h3>
-                  <p className="mt-1 text-sm leading-snug text-emerald-900/80">
-                    A mock $50 deposit is held to ensure a safe return and fully refunded when the owner confirms receipt.
-                  </p>
-                </div>
-              </div>
+              {!selectedResource.is_donation && (
+                <fieldset className="space-y-3 rounded-2xl bg-white p-4 ring-1 ring-ink/10">
+                  <legend className="px-1 text-xs font-semibold text-slate-500">When do you need it?</legend>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="text-sm font-semibold">
+                      From
+                      <input
+                        type="date"
+                        value={startDate}
+                        min={new Date().toISOString().slice(0, 10)}
+                        onChange={(e) => {
+                          setStartDate(e.target.value);
+                          if (endDate < e.target.value) setEndDate(e.target.value);
+                        }}
+                        className="mt-1 w-full rounded-xl bg-white px-3 py-2.5 ring-1 ring-ink/15 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                    </label>
+                    <label className="text-sm font-semibold">
+                      Until
+                      <input
+                        type="date"
+                        value={endDate}
+                        min={startDate}
+                        onChange={(e) => setEndDate(e.target.value)}
+                        className="mt-1 w-full rounded-xl bg-white px-3 py-2.5 ring-1 ring-ink/15 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                    </label>
+                  </div>
+                  {selectedResource.lending_duration_days ? (
+                    <p className="text-xs text-slate-500">This owner lends for up to {selectedResource.lending_duration_days} days.</p>
+                  ) : null}
+                  <label className="block text-sm font-semibold">
+                    Security deposit (optional, mock)
+                    <input
+                      type="number"
+                      min={0}
+                      step="1"
+                      inputMode="decimal"
+                      placeholder="0 = no deposit"
+                      value={deposit}
+                      onChange={(e) => setDeposit(e.target.value)}
+                      className="mt-1 w-full rounded-xl bg-white px-3 py-2.5 ring-1 ring-ink/15 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </label>
+                  {Number(deposit) > 0 && (
+                    <p className="flex items-start gap-2 text-xs text-emerald-900/80">
+                      <ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-700" />
+                      You pay this after approval; it is returned when the owner confirms the item came back.
+                    </p>
+                  )}
+                </fieldset>
+              )}
 
               {requestMessage && (
                 <p

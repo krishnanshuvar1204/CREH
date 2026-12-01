@@ -28,6 +28,7 @@ export const SHARING_RADII_M = [500, 1000, 2000, 5000] as const;
 export const MAX_RESOURCE_IMAGES = 5;
 
 @Entity("resources")
+@Index("IDX_resources_discovery", ["availability", "created_at"], { where: '"deleted_at" IS NULL' })
 export class Resource {
     @PrimaryGeneratedColumn()
     id: number;
