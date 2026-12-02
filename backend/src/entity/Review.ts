@@ -1,8 +1,11 @@
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, CreateDateColumn } from "typeorm";
+import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, CreateDateColumn, Index } from "typeorm";
 import { User } from "./User";
 import { Request } from "./Request";
 
+// One review per direction per exchange (P6-01): the same reviewer cannot review the same request twice.
 @Entity("reviews")
+@Index("UQ_reviews_request_reviewer", ["request", "reviewer"], { unique: true })
+@Index("IDX_reviews_reviewee_created", ["reviewee", "created_at"])
 export class Review {
     @PrimaryGeneratedColumn()
     id: number;

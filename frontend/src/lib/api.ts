@@ -1,5 +1,6 @@
 import axios, { type AxiosRequestConfig } from "axios";
 import { useAuthStore } from "../stores/authStore";
+import { captureError } from "./errorTracking";
 
 // Single axios instance: base URL, bearer token, silent token refresh, and global 401 handling.
 export const api = axios.create({ baseURL: import.meta.env.VITE_API_URL });
@@ -48,6 +49,11 @@ api.interceptors.response.use(
     const url: string = config?.url ?? "";
     const isAuthCall = url.startsWith("/auth/");
     const hadSession = !!useAuthStore.getState().token;
+
+    // Server-side failures are worth a report (the API reports its own side too, tagged with x-request-id).
+    if (error.response?.status >= 500) {
+      captureError(error, { url, status: error.response.status, requestId: error.response.headers?.["x-request-id"] });
+    }
 
     // Expired access token: renew silently and replay the request once (login/register 401s are normal errors).
     if (error.response?.status === 401 && config && !isAuthCall && hadSession && !config._retried) {

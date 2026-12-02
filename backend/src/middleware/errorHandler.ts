@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import { HttpError } from "../lib/errors";
 import { logger } from "../lib/logger";
+import { captureError } from "../lib/errorTracking";
 
 export const notFoundHandler = (_req: Request, res: Response) => {
     res.status(404).json({ error: "Route not found" });
@@ -18,5 +19,6 @@ export const errorHandler = (err: unknown, req: Request, res: Response, _next: N
         return res.status(400).json({ error: "Invalid JSON body" });
     }
     logger.error({ err, reqId: req.id }, "Unhandled error");
+    captureError(err, { reqId: req.id, userId: req.user?.id, path: req.route?.path ?? req.path });
     return res.status(500).json({ error: "Internal server error" });
 };

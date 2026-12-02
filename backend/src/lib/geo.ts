@@ -28,3 +28,33 @@ export const withObfuscatedLocation = <T extends { id: number; location?: any }>
     const [lng, lat] = loc.coordinates;
     return { ...resource, location: { type: "Point", coordinates: obfuscateCoordinates(resource.id, lng, lat) } };
 };
+
+// ---- Geohash (P8-01 discovery cache) ----
+const BASE32 = "0123456789bcdefghjkmnpqrstuvwxyz";
+
+// Encodes a point and returns the cell's centre. Precision 8 = cells of ~38 m x 19 m.
+export const geohash = (lat: number, lng: number, precision = 8): { hash: string; lat: number; lng: number } => {
+    let latR: [number, number] = [-90, 90];
+    let lngR: [number, number] = [-180, 180];
+    let hash = "";
+    let bits = 0;
+    let ch = 0;
+    let even = true;
+    while (hash.length < precision) {
+        const r = even ? lngR : latR;
+        const v = even ? lng : lat;
+        const mid = (r[0] + r[1]) / 2;
+        ch <<= 1;
+        if (v >= mid) {
+            ch |= 1;
+            r[0] = mid;
+        } else r[1] = mid;
+        even = !even;
+        if (++bits === 5) {
+            hash += BASE32[ch];
+            bits = 0;
+            ch = 0;
+        }
+    }
+    return { hash, lat: (latR[0] + latR[1]) / 2, lng: (lngR[0] + lngR[1]) / 2 };
+};

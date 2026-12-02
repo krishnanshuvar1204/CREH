@@ -5,6 +5,15 @@ import { User } from "../entity/User";
 import { assertChatAccess } from "../services/requestService";
 import { localImageStorage } from "../services/imageStorage";
 
+// The sender is shown by public profile only (P8-02: chat used to leak the counterparty's email and phone).
+const publicMessage = (m: Message) => ({
+    id: m.id,
+    text: m.text,
+    image_url: m.image_url,
+    created_at: m.created_at,
+    sender: { id: m.sender.id, name: m.sender.name, role: m.sender.role },
+});
+
 export const getMessages = async (req: Request, res: Response) => {
     const requestId = req.valid!.params.requestId;
     await assertChatAccess(req.user!, requestId);
@@ -14,7 +23,7 @@ export const getMessages = async (req: Request, res: Response) => {
         relations: ["sender"],
         order: { created_at: "ASC" },
     });
-    res.json(messages);
+    res.json(messages.map(publicMessage));
 };
 
 export const sendMessage = async (req: Request, res: Response) => {
@@ -28,5 +37,5 @@ export const sendMessage = async (req: Request, res: Response) => {
         msgRepo.create({ request, sender: { id: req.user!.id } as User, text: text ?? undefined, image_url })
     );
 
-    res.json(await msgRepo.findOne({ where: { id: msg.id }, relations: ["sender"] }));
+    res.status(201).json(publicMessage((await msgRepo.findOne({ where: { id: msg.id }, relations: ["sender"] }))!));
 };

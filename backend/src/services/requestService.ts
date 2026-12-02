@@ -8,8 +8,9 @@ import { withObfuscatedLocation } from "../lib/geo";
 import { logger } from "../lib/logger";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors";
 import { NotificationType as N } from "../entity/Notification";
-import { scheduleDueSoon } from "../queue/queues";
+import { enqueueReputation, scheduleDueSoon } from "../queue/queues";
 import { notify } from "./notificationService";
+import { invalidateDiscovery } from "./discoveryCache";
 import { Action, Actor, transition } from "./requestStateMachine";
 
 const requests = () => AppDataSource.getRepository(Request);
@@ -30,6 +31,10 @@ const loadRequest = async (id: number): Promise<Request> => {
 
 const isOwner = (r: Request, userId: number) => r.resource.owner.id === userId;
 const isRequester = (r: Request, userId: number) => r.requester.id === userId;
+
+// A finished exchange changes both parties' completion counts (P6-02).
+const refreshReputation = (r: Request) =>
+    Promise.all([enqueueReputation(r.requester.id), enqueueReputation(r.resource.owner.id)]);
 
 // ---- Notifications (P5-04) ----
 // Emitted after the transaction commits. `notify` never throws, so a notification problem cannot undo an action.
@@ -54,7 +59,7 @@ export const createRequest = async (userId: number, input: CreateRequestInput) =
         where: { id: input.resourceId },
         relations: ["owner"],
     });
-    if (!resource) throw notFound("Resource not found");
+    if (!resource || resource.hidden_at) throw notFound("Resource not found");
     if (resource.owner.id === userId) throw badRequest("Cannot request your own resource");
     if (resource.availability !== ResourceAvailability.AVAILABLE) throw conflict("Resource is not available");
 
@@ -143,6 +148,7 @@ const act = async (
         next(); // validates actor + current state against the table before any write
         await apply({ em, request, resource, actor, next });
     });
+    await invalidateDiscovery(`request.${action}`); // availability may have changed
     return loadRequest(requestId);
 };
 
@@ -261,6 +267,7 @@ export const pickupRequest = async (userId: number, requestId: number) => {
         await em.update(Resource, { id: resource.id }, { availability: ResourceAvailability.BORROWED });
     });
     if (r.status === RequestStatus.COMPLETED) {
+        await refreshReputation(r);
         await notifyRequester(r, N.PICKUP_CONFIRMED, `Handed over: ${titleOf(r)}`, `${r.resource.owner.name} confirmed the handover of "${titleOf(r)}". Enjoy it!`);
     } else {
         await notifyRequester(
@@ -304,6 +311,7 @@ export const ownerReviewReturn = async (userId: number, requestId: number, isOk:
         }
     });
     if (isOk) {
+        await refreshReputation(request);
         await notifyRequester(request, N.RETURN_CONFIRMED, `Exchange completed: ${titleOf(request)}`, `${request.resource.owner.name} confirmed the return of "${titleOf(request)}". Thank you!`);
     } else {
         await notifyRequester(request, N.DISPUTE_OPENED, `Issue reported: ${titleOf(request)}`, `${request.resource.owner.name} reported a problem with the return of "${titleOf(request)}". An admin will review it.`);
@@ -340,7 +348,9 @@ export const resolveDispute = async (disputeId: number, refundRequester: boolean
         );
         return { message: "Dispute resolved", dispute };
     });
+    await invalidateDiscovery("dispute.resolve");
     const r = await loadRequest(dispute.request.id);
+    await refreshReputation(r);
     const outcome = refundRequester ? "in favour of the borrower" : "in favour of the owner";
     const body = `An admin resolved the dispute over "${titleOf(r)}" ${outcome}.`;
     await Promise.all([
@@ -383,6 +393,19 @@ const publicUser = (u: User) => ({
     verification_status: u.verification_status,
 });
 
+// What a party of the exchange may see (P8-02): public profiles only, exact location per LOCATION_HIDDEN.
+// Every request returned by the API goes through this, including lifecycle action responses.
+export const toViewerRequest = (r: Request, viewerId: number) => {
+    const mine = r.resource.owner.id === viewerId;
+    const resource = !mine && LOCATION_HIDDEN.includes(r.status) ? withObfuscatedLocation(r.resource) : r.resource;
+    const { owner: _owner, ...rest } = r;
+    return {
+        ...rest,
+        requester: publicUser(r.requester),
+        resource: { ...resource, owner: publicUser(r.resource.owner) },
+    };
+};
+
 export const listForUser = async (userId: number) => {
     const rows = await requests().find({
         where: [{ requester: { id: userId } }, { owner: { id: userId } }],
@@ -390,16 +413,7 @@ export const listForUser = async (userId: number) => {
         withDeleted: true, // history keeps showing items their owner later removed
         order: { created_at: "DESC" },
     });
-    return rows.map((r) => {
-        const mine = r.resource.owner.id === userId;
-        const resource =
-            !mine && LOCATION_HIDDEN.includes(r.status) ? withObfuscatedLocation(r.resource) : r.resource;
-        return {
-            ...r,
-            requester: publicUser(r.requester),
-            resource: { ...resource, owner: publicUser(r.resource.owner) },
-        };
-    });
+    return rows.map((r) => toViewerRequest(r, userId));
 };
 
 export const listDisputes = () =>
@@ -420,15 +434,4 @@ export const assertChatAccess = async (user: { id: number; role: UserRole }, req
     ].includes(r.status);
     if (user.role === UserRole.ADMIN && adminVisible) return r;
     throw forbidden("You are not part of this exchange");
-};
-
-// Reviews: only the two parties of a request may review each other.
-export const assertReviewParties = async (reviewerId: number, revieweeId: number, requestId: number) => {
-    const r = await loadRequest(requestId);
-    const parties = [r.requester.id, r.resource.owner.id];
-    if (!parties.includes(reviewerId)) throw forbidden("You are not part of this exchange");
-    if (reviewerId === revieweeId || !parties.includes(revieweeId)) {
-        throw badRequest("Reviewee must be the other party of the exchange");
-    }
-    return r;
 };

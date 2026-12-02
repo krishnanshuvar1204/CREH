@@ -4,6 +4,10 @@ import { Resource, ResourceCategory, ResourceType } from "./entity/Resource";
 import * as bcrypt from "bcryptjs";
 
 async function seed() {
+    // Demo accounts use weak, public passwords: never in production (P8-02).
+    if (process.env.NODE_ENV === "production" && process.env.ALLOW_SEED !== "true") {
+        throw new Error("Refusing to seed demo accounts in production (set ALLOW_SEED=true to override)");
+    }
     await AppDataSource.initialize();
     
     const userRepo = AppDataSource.getRepository(User);

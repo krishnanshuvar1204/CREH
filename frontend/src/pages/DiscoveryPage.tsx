@@ -1,11 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
+import ReportModal from "../components/ReportModal";
 import Map, { Marker, NavigationControl } from "react-map-gl/mapbox";
 import "mapbox-gl/dist/mapbox-gl.css";
 import {
   Package,
   Search,
   Star,
+  Flag,
   MapPin,
   X,
   Wrench,
@@ -92,6 +94,7 @@ export default function DiscoveryPage() {
   const [availability, setAvailability] = useState<string[]>(["AVAILABLE"]);
   const [sort, setSort] = useState<DiscoverySort>("distance");
   const [selectedResource, setSelectedResource] = useState<any>(null);
+  const [reportingResource, setReportingResource] = useState(false);
   const [hoveredId, setHoveredId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
@@ -576,9 +579,17 @@ export default function DiscoveryPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-2xl bg-white p-4 ring-1 ring-ink/10">
                   <p className="text-xs font-semibold text-slate-500">Shared by</p>
-                  <p className="mt-1 font-bold">{selectedResource.owner?.name || "Community member"}</p>
+                  <p className="mt-1 font-bold">
+                    {selectedResource.owner ? (
+                      <Link to={`/users/${selectedResource.owner.id}`} className="underline-offset-2 hover:text-emerald-700 hover:underline">
+                        {selectedResource.owner.name}
+                      </Link>
+                    ) : (
+                      "Community member"
+                    )}
+                  </p>
                   <p className="mt-0.5 flex items-center gap-1 text-sm font-semibold text-amber-700">
-                    <Star className="size-3.5 fill-current" /> {selectedResource.owner?.reputation || 5.0}
+                    <Star className="size-3.5 fill-current" /> {selectedResource.owner?.reputation ?? "–"}
                   </p>
                 </div>
                 <div className="rounded-2xl bg-white p-4 ring-1 ring-ink/10">
@@ -595,6 +606,12 @@ export default function DiscoveryPage() {
               </div>
 
               <p className="leading-relaxed text-slate-700">{selectedResource.description}</p>
+
+              {user && selectedResource.owner?.id !== user.id && selectedResource.id > 0 && (
+                <button onClick={() => setReportingResource(true)} className="flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-red-700">
+                  <Flag className="size-4" /> Report this listing
+                </button>
+              )}
 
               <p className="flex items-start gap-2 text-sm text-slate-600">
                 <MapPin className="mt-0.5 size-4 shrink-0 text-emerald-700" />
@@ -685,6 +702,9 @@ export default function DiscoveryPage() {
             </div>
           </div>
         </div>
+      )}
+      {reportingResource && selectedResource && (
+        <ReportModal targetType="resource" targetId={selectedResource.id} targetLabel={`"${selectedResource.title}"`} onClose={() => setReportingResource(false)} />
       )}
     </div>
   );

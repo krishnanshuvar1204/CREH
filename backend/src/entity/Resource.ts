@@ -77,6 +77,13 @@ export class Resource {
     })
     availability: ResourceAvailability;
 
+    // Moderation (P7-02): hidden listings vanish from discovery and cannot be requested, but history stays.
+    @Column({ type: "timestamptz", nullable: true })
+    hidden_at: Date | null;
+
+    @Column({ type: "text", nullable: true })
+    hidden_reason: string | null;
+
     @CreateDateColumn()
     created_at: Date;
 

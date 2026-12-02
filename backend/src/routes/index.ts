@@ -1,7 +1,21 @@
 import { Router } from "express";
 import { env } from "../config/env";
 import { optionalAuth, requireAdmin, requireAuth, requireVerified } from "../middleware/auth";
-import { loginLimiter, refreshLimiter, registerLimiter, verifyLimiter } from "../middleware/rateLimit";
+import {
+    announcementLimiter,
+    chatLimiter,
+    groupCreateLimiter,
+    listingCreateLimiter,
+    loginLimiter,
+    readLimiter,
+    refreshLimiter,
+    registerLimiter,
+    reportLimiter,
+    requestCreateLimiter,
+    reviewLimiter,
+    verifyLimiter,
+    writeLimiter,
+} from "../middleware/rateLimit";
 import { validate } from "../middleware/validate";
 import * as schemas from "../schemas";
 import { login, logout, refresh, register, resendVerification, verifyEmail } from "../controllers/AuthController";
@@ -31,12 +45,24 @@ import {
     resolveDispute,
     returnResource,
 } from "../controllers/RequestController";
+import * as adminCtl from "../controllers/AdminController";
 import { getNearby } from "../controllers/DiscoveryController";
-import { addReview, getUserReviews } from "../controllers/ReviewController";
+import { addReview, getPendingReviews, getUserReputation, getUserReviews } from "../controllers/ReviewController";
+import {
+    createGroup,
+    getGroup,
+    joinGroup,
+    leaveGroup,
+    listAnnouncements,
+    listGroups,
+    postAnnouncement,
+} from "../controllers/GroupController";
 import { getMessages, sendMessage } from "../controllers/ChatController";
 import { getNotifications, readAllNotifications, readNotification } from "../controllers/NotificationController";
 
 const router = Router();
+// P8-02: every route gets a per-client read/write budget; content-creating routes get a tighter one below.
+router.use(readLimiter, writeLimiter);
 const requestIdParams = validate(schemas.idParam("requestId"), "params");
 const resourceIdParams = validate(schemas.idParam("resourceId"), "params");
 
@@ -55,7 +81,7 @@ router.get("/discovery/nearby", validate(schemas.discoveryQuerySchema, "query"),
 
 // ---- Resources ----
 router.get("/resources/options", getResourceOptions);
-router.post("/resources", requireAuth, requireVerified, validate(schemas.createResourceSchema), createResource);
+router.post("/resources", requireAuth, requireVerified, listingCreateLimiter, validate(schemas.createResourceSchema), createResource);
 router.get("/resources/:resourceId", optionalAuth, resourceIdParams, getResource);
 router.patch(
     "/resources/:resourceId",
@@ -95,7 +121,7 @@ router.get("/users/me/resources", requireAuth, getMyResources);
 router.get("/users/me/requests", requireAuth, getMyRequests);
 
 // ---- Requests / exchange lifecycle (state table: services/requestStateMachine.ts) ----
-router.post("/requests", requireAuth, requireVerified, validate(schemas.createRequestSchema), createRequest);
+router.post("/requests", requireAuth, requireVerified, requestCreateLimiter, validate(schemas.createRequestSchema), createRequest);
 router.post("/requests/:requestId/approve", requireAuth, requestIdParams, approveRequest);
 router.post("/requests/:requestId/reject", requireAuth, requestIdParams, rejectRequest);
 router.post("/requests/:requestId/cancel", requireAuth, requestIdParams, cancelRequest);
@@ -115,6 +141,7 @@ router.get("/requests/:requestId/messages", requireAuth, requestIdParams, getMes
 router.post(
     "/requests/:requestId/messages",
     requireAuth,
+    chatLimiter,
     requestIdParams,
     validate(schemas.sendMessageSchema),
     sendMessage
@@ -126,8 +153,60 @@ router.post("/notifications/read-all", requireAuth, readAllNotifications);
 router.post("/notifications/:notificationId/read", requireAuth, validate(schemas.idParam("notificationId"), "params"), readNotification);
 
 // ---- Reviews ----
-router.post("/reviews", requireAuth, validate(schemas.createReviewSchema), addReview);
-router.get("/users/:userId/reviews", validate(schemas.idParam("userId"), "params"), getUserReviews);
+router.post("/reviews", requireAuth, reviewLimiter, validate(schemas.createReviewSchema), addReview);
+router.get("/users/me/pending-reviews", requireAuth, getPendingReviews);
+router.get(
+    "/users/:userId/reviews",
+    validate(schemas.idParam("userId"), "params"),
+    validate(schemas.pageQuerySchema, "query"),
+    getUserReviews
+);
+router.get("/users/:userId/reputation", validate(schemas.idParam("userId"), "params"), getUserReputation);
+
+// ---- Community groups ----
+const groupIdParams = validate(schemas.idParam("groupId"), "params");
+router.get("/groups", optionalAuth, validate(schemas.listGroupsSchema, "query"), listGroups);
+router.post("/groups", requireAuth, requireVerified, groupCreateLimiter, validate(schemas.createGroupSchema), createGroup);
+router.get("/groups/:groupId", optionalAuth, groupIdParams, getGroup);
+router.post("/groups/:groupId/join", requireAuth, requireVerified, groupIdParams, joinGroup);
+router.post("/groups/:groupId/leave", requireAuth, groupIdParams, leaveGroup);
+router.get(
+    "/groups/:groupId/announcements",
+    requireAuth,
+    groupIdParams,
+    validate(schemas.pageQuerySchema, "query"),
+    listAnnouncements
+);
+router.post(
+    "/groups/:groupId/announcements",
+    requireAuth,
+    announcementLimiter,
+    groupIdParams,
+    validate(schemas.announcementSchema),
+    postAnnouncement
+);
+
+// ---- Reports (any verified member) ----
+router.post("/reports", requireAuth, requireVerified, reportLimiter, validate(schemas.createReportSchema), adminCtl.createReport);
+
+// ---- Admin (P7): every /admin/* route requires the admin role ----
+const admin = Router();
+admin.use(requireAuth, requireAdmin);
+const userIdParams = validate(schemas.idParam("userId"), "params");
+admin.get("/analytics/summary", adminCtl.getAnalytics);
+admin.get("/audit-log", validate(schemas.pageQuerySchema, "query"), adminCtl.getAuditLog);
+admin.get("/users", validate(schemas.adminUsersQuerySchema, "query"), adminCtl.listUsers);
+admin.get("/users/:userId", userIdParams, adminCtl.getUser);
+admin.post("/users/:userId/suspend", userIdParams, validate(schemas.suspendUserSchema), adminCtl.suspendUser);
+admin.post("/users/:userId/unsuspend", userIdParams, validate(schemas.noteSchema), adminCtl.unsuspendUser);
+admin.post("/users/:userId/verification", userIdParams, validate(schemas.verificationDecisionSchema), adminCtl.decideVerification);
+admin.get("/resources", validate(schemas.adminResourcesQuerySchema, "query"), adminCtl.listResources);
+admin.post("/resources/:resourceId/hide", resourceIdParams, validate(schemas.reasonSchema), adminCtl.hideResource);
+admin.post("/resources/:resourceId/unhide", resourceIdParams, validate(schemas.noteSchema), adminCtl.unhideResource);
+admin.post("/resources/:resourceId/remove", resourceIdParams, validate(schemas.reasonSchema), adminCtl.removeResource);
+admin.get("/reports", validate(schemas.adminReportsQuerySchema, "query"), adminCtl.listReports);
+admin.post("/reports/:reportId/resolve", validate(schemas.idParam("reportId"), "params"), validate(schemas.resolveReportSchema), adminCtl.resolveReport);
+router.use("/admin", admin);
 
 // ---- Admin: disputes ----
 router.get("/disputes", requireAuth, requireAdmin, getDisputes);

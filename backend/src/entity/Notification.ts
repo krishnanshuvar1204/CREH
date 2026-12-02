@@ -16,6 +16,9 @@ export enum NotificationType {
     DUE_SOON = "due_soon", // borrower: due within 24 h
     OVERDUE = "overdue", // borrower + owner: loan flagged overdue
     OVERDUE_REMINDER = "overdue_reminder", // borrower: daily nudge; owner too from day 3 (escalation)
+    REVIEW_RECEIVED = "review_received", // reviewee: someone reviewed you
+    GROUP_ANNOUNCEMENT = "group_announcement", // every member of a group except the author
+    MODERATION_NOTICE = "moderation_notice", // an admin acted on your account / listing / report
 }
 
 export enum EmailStatus {

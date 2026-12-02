@@ -1,0 +1,984 @@
+openapi: 3.1.0
+info:
+  title: CREH API
+  version: "1.0.0"
+  description: |
+    Community Resource Exchange Hub. All paths are relative to `/api`. Served at `GET /api/openapi.yaml`.
+    Errors always have the shape `{ "error": string, "details"?: any }`.
+    Auth: `Authorization: Bearer <access token>` (15 min). Renew with `POST /auth/refresh`.
+    Rate limits: per-client read/write budgets on every route (RateLimit headers) and tighter limits on content
+    creation; `429` when exceeded. Exact listing coordinates and emails are never returned by public endpoints.
+servers:
+  - url: http://localhost:5000/api
+security:
+  - bearer: []
+tags:
+  - { name: Auth }
+  - { name: Users }
+  - { name: Resources }
+  - { name: Discovery }
+  - { name: Requests }
+  - { name: Chat }
+  - { name: Notifications }
+  - { name: Trust }
+  - { name: Groups }
+  - { name: Reports }
+  - { name: Admin }
+  - { name: Ops }
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    resourceId: { name: resourceId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    requestId: { name: requestId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    userId: { name: userId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    groupId: { name: groupId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+    offset: { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+  responses:
+    Error400: { description: Validation failed, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Error401: { description: Not signed in or token invalid, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Error403: { description: Not allowed (wrong party or role, unverified email, suspended), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Error404: { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Error409: { description: Conflicts with the current state, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Error429: { description: Rate limited, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        details: {}
+    LatLng:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lng: { type: number, minimum: -180, maximum: 180 }
+    Point:
+      type: object
+      description: GeoJSON point `[lng, lat]`. Approximate (fixed 100-300 m offset) unless you own the item or your request is approved.
+      properties:
+        type: { const: Point }
+        coordinates: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }
+    VerificationStatus: { type: string, enum: [unverified, email_verified, community_pending, community_verified] }
+    Category: { type: string, enum: [tools, electronics, outdoors, furniture, kitchen, books, other] }
+    Availability: { type: string, enum: [AVAILABLE, RESERVED, BORROWED, UNAVAILABLE] }
+    RequestStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED, CANCELLED, SUPERSEDED, ACTIVE, OVERDUE, RETURNED_PENDING_REVIEW, COMPLETED, DISPUTED, RESOLVED_REFUNDED, RESOLVED_PAID_TO_OWNER]
+    PublicUser:
+      type: object
+      description: The only view of another member the API returns (no email, phone or location).
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        reputation: { type: [number, string] }
+        verification_status: { $ref: "#/components/schemas/VerificationStatus" }
+    SessionUser:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string }
+        role: { type: string, enum: [member, admin] }
+        verification_status: { $ref: "#/components/schemas/VerificationStatus" }
+        avatar_url: { type: [string, "null"] }
+    Session:
+      type: object
+      properties:
+        token: { type: string }
+        refreshToken: { type: string }
+        user: { $ref: "#/components/schemas/SessionUser" }
+    Profile:
+      allOf:
+        - $ref: "#/components/schemas/SessionUser"
+        - type: object
+          properties:
+            phone: { type: [string, "null"] }
+            address: { type: [string, "null"] }
+            bio: { type: [string, "null"] }
+            reputation_score: { type: string }
+            home_location:
+              oneOf:
+                - $ref: "#/components/schemas/LatLng"
+                - type: "null"
+    Resource:
+      type: object
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        description: { type: string }
+        category: { $ref: "#/components/schemas/Category" }
+        resource_type: { type: string, enum: [LOAN, DONATION] }
+        is_donation: { type: boolean }
+        lending_duration_days: { type: [integer, "null"] }
+        sharing_radius_m: { type: integer, enum: [500, 1000, 2000, 5000] }
+        image_urls: { type: array, items: { type: string } }
+        availability: { $ref: "#/components/schemas/Availability" }
+        location: { $ref: "#/components/schemas/Point" }
+        hidden_at: { type: [string, "null"], format: date-time, description: Set by a moderator; only the owner and admins can still read the item. }
+        owner: { $ref: "#/components/schemas/PublicUser" }
+        distance_m: { type: integer, description: Discovery only, rounded to 50 m. }
+    ResourceInput:
+      type: object
+      required: [title, description, category, location]
+      properties:
+        title: { type: string, maxLength: 150 }
+        description: { type: string, maxLength: 2000 }
+        category: { $ref: "#/components/schemas/Category" }
+        resource_type: { type: string, enum: [LOAN, DONATION], default: LOAN }
+        sharing_radius_m: { type: integer, enum: [500, 1000, 2000, 5000], default: 2000 }
+        lending_duration_days: { type: [integer, "null"], minimum: 1, maximum: 365 }
+        location: { $ref: "#/components/schemas/LatLng" }
+    ResourcePatch:
+      type: object
+      description: Any subset of ResourceInput fields, plus `availability` to pause/resume.
+      properties:
+        title: { type: string, maxLength: 150 }
+        description: { type: string, maxLength: 2000 }
+        category: { $ref: "#/components/schemas/Category" }
+        resource_type: { type: string, enum: [LOAN, DONATION] }
+        sharing_radius_m: { type: integer, enum: [500, 1000, 2000, 5000] }
+        lending_duration_days: { type: [integer, "null"] }
+        location: { $ref: "#/components/schemas/LatLng" }
+        availability: { type: string, enum: [AVAILABLE, UNAVAILABLE] }
+    ExchangeRequest:
+      type: object
+      properties:
+        id: { type: integer }
+        status: { $ref: "#/components/schemas/RequestStatus" }
+        requested_start: { type: [string, "null"], format: date-time }
+        requested_end: { type: [string, "null"], format: date-time }
+        due_date: { type: [string, "null"], format: date-time }
+        approved_at: { type: [string, "null"], format: date-time }
+        picked_up_at: { type: [string, "null"], format: date-time }
+        returned_at: { type: [string, "null"], format: date-time }
+        security_deposit_amount: { type: [string, "null"] }
+        deposit_paid: { type: boolean }
+        requester: { $ref: "#/components/schemas/PublicUser" }
+        resource: { $ref: "#/components/schemas/Resource" }
+    Message:
+      type: object
+      properties:
+        id: { type: integer }
+        text: { type: [string, "null"] }
+        image_url: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        sender:
+          type: object
+          properties:
+            id: { type: integer }
+            name: { type: string }
+            role: { type: string, enum: [member, admin] }
+    Notification:
+      type: object
+      properties:
+        id: { type: integer }
+        type: { type: string }
+        title: { type: string }
+        body: { type: string }
+        request_id: { type: [integer, "null"] }
+        read_at: { type: [string, "null"], format: date-time }
+        email_status: { type: string, enum: [pending, sent, failed, skipped] }
+        created_at: { type: string, format: date-time }
+    Badge:
+      type: object
+      properties:
+        key: { type: string }
+        label: { type: string }
+        description: { type: string }
+    Reputation:
+      type: object
+      properties:
+        user_id: { type: integer }
+        name: { type: string }
+        score: { type: number }
+        review_count: { type: integer }
+        average_rating: { type: [number, "null"] }
+        completed_exchanges: { type: integer }
+        badges: { type: array, items: { $ref: "#/components/schemas/Badge" } }
+    Review:
+      type: object
+      properties:
+        id: { type: integer }
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        comment: { type: string }
+        created_at: { type: string, format: date-time }
+        reviewer: { type: object, properties: { id: { type: integer }, name: { type: string } } }
+        resource_title: { type: [string, "null"] }
+    Group:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string }
+        member_count: { type: integer }
+        is_member: { type: boolean }
+        my_role: { type: [string, "null"], enum: [owner, member, null] }
+    Announcement:
+      type: object
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+        author: { type: object, properties: { id: { type: integer }, name: { type: string } } }
+    Report:
+      type: object
+      properties:
+        id: { type: integer }
+        target_type: { type: string, enum: [user, resource] }
+        target_id: { type: integer }
+        reason: { type: string, enum: [spam, inappropriate, unsafe, scam, harassment, other] }
+        details: { type: string }
+        status: { type: string, enum: [OPEN, RESOLVED, DISMISSED] }
+        action_taken: { type: [string, "null"] }
+        resolution_note: { type: [string, "null"] }
+        reporter: { type: object, properties: { id: { type: integer }, name: { type: string } } }
+        target_user: { type: [object, "null"] }
+        target_resource: { type: [object, "null"] }
+    Paged:
+      type: object
+      properties:
+        total: { type: integer }
+        items: { type: array, items: {} }
+    ReasonBody:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 3, maxLength: 1000 }
+    NoteBody:
+      type: object
+      properties:
+        note: { type: string, maxLength: 1000 }
+
+paths:
+  # ---------------- Ops ----------------
+  /health:
+    get:
+      tags: [Ops]
+      security: []
+      summary: Liveness and database check.
+      responses:
+        "200": { description: OK }
+        "503": { description: Database down }
+
+  # ---------------- Auth ----------------
+  /auth/register:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Create an account (password 8+ chars with a letter and a digit). Emails a 6-digit code. 10/hour per IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, maxLength: 100 }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+      responses:
+        "201": { description: Session, content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }
+        "400": { $ref: "#/components/responses/Error400" }
+        "409": { $ref: "#/components/responses/Error409" }
+        "429": { $ref: "#/components/responses/Error429" }
+  /auth/login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Sign in. 10 failed attempts per 15 min per IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "200": { description: Session, content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }
+        "401": { $ref: "#/components/responses/Error401" }
+        "403": { $ref: "#/components/responses/Error403" }
+        "429": { $ref: "#/components/responses/Error429" }
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Rotate the refresh token (single use; reusing one revokes the whole session family).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [refreshToken], properties: { refreshToken: { type: string } } }
+      responses:
+        "200": { description: New session, content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }
+        "401": { $ref: "#/components/responses/Error401" }
+        "403": { $ref: "#/components/responses/Error403" }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Revoke the session family of the given refresh token (idempotent).
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { refreshToken: { type: string } } }
+      responses:
+        "200": { description: OK }
+  /auth/verify:
+    post:
+      tags: [Auth]
+      summary: Confirm the email code (15 min validity, 5 attempts).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, pattern: "^[0-9]{6}$" } } }
+      responses:
+        "200": { description: Verified }
+        "400": { $ref: "#/components/responses/Error400" }
+        "401": { $ref: "#/components/responses/Error401" }
+  /auth/verify/resend:
+    post:
+      tags: [Auth]
+      summary: Send a new code (60 s cooldown).
+      responses:
+        "200": { description: Sent }
+        "429": { $ref: "#/components/responses/Error429" }
+
+  # ---------------- Users ----------------
+  /users/me:
+    get:
+      tags: [Users]
+      summary: Own profile, including home location.
+      responses:
+        "200": { description: Profile, content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
+        "401": { $ref: "#/components/responses/Error401" }
+    patch:
+      tags: [Users]
+      summary: Update name, phone, address, bio, avatar (base64, max 8 MB; this route accepts 12 MB bodies).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                phone: { type: [string, "null"] }
+                address: { type: [string, "null"] }
+                bio: { type: [string, "null"], maxLength: 500 }
+                avatarBase64: { type: [string, "null"] }
+                removeAvatar: { type: boolean }
+      responses:
+        "200": { description: Profile, content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
+        "400": { $ref: "#/components/responses/Error400" }
+  /users/me/location:
+    put:
+      tags: [Users]
+      summary: Set home location from a pin or an address search (address search needs MAPBOX_ACCESS_TOKEN, else 503).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/LatLng"
+                - { type: object, required: [query], properties: { query: { type: string } } }
+      responses:
+        "200": { description: Profile }
+        "400": { $ref: "#/components/responses/Error400" }
+  /users/me/verify-community:
+    post:
+      tags: [Users]
+      summary: Ask for community verification (needs a verified email and a home location).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [note], properties: { note: { type: string, minLength: 10, maxLength: 1000 } } }
+      responses:
+        "200": { description: Profile }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /users/me/resources:
+    get:
+      tags: [Users]
+      summary: Own listings (exact location).
+      responses:
+        "200": { description: Listings, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Resource" } } } } }
+  /users/me/requests:
+    get:
+      tags: [Users]
+      summary: Requests I made or received. Counterparties are public profiles.
+      responses:
+        "200": { description: Requests, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ExchangeRequest" } } } } }
+  /users/me/pending-reviews:
+    get:
+      tags: [Trust]
+      summary: Finished exchanges I have not reviewed yet.
+      responses:
+        "200": { description: List }
+  /users/{userId}/reputation:
+    get:
+      tags: [Trust]
+      security: []
+      parameters: [{ $ref: "#/components/parameters/userId" }]
+      summary: Public reputation score, counts and badges (cached 5 min).
+      responses:
+        "200": { description: Reputation, content: { application/json: { schema: { $ref: "#/components/schemas/Reputation" } } } }
+        "404": { $ref: "#/components/responses/Error404" }
+  /users/{userId}/reviews:
+    get:
+      tags: [Trust]
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/userId"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      summary: Reviews a user received, newest first.
+      responses:
+        "200": { description: "Paged reviews (items: Review)", content: { application/json: { schema: { $ref: "#/components/schemas/Paged" } } } }
+
+  # ---------------- Resources ----------------
+  /resources:
+    post:
+      tags: [Resources]
+      summary: Create a listing (verified email; 20/hour).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ResourceInput" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Resource" } } } }
+        "400": { $ref: "#/components/responses/Error400" }
+        "403": { $ref: "#/components/responses/Error403" }
+        "429": { $ref: "#/components/responses/Error429" }
+  /resources/options:
+    get:
+      tags: [Resources]
+      security: []
+      summary: Categories, resource types, radii and the photo cap.
+      responses:
+        "200": { description: Options }
+  /resources/{resourceId}:
+    parameters: [{ $ref: "#/components/parameters/resourceId" }]
+    get:
+      tags: [Resources]
+      security: [{}, { bearer: [] }]
+      summary: One listing. Exact location for the owner only; hidden listings return 404 except to the owner and admins.
+      responses:
+        "200": { description: Listing, content: { application/json: { schema: { $ref: "#/components/schemas/Resource" } } } }
+        "404": { $ref: "#/components/responses/Error404" }
+    patch:
+      tags: [Resources]
+      summary: Owner edit. Blocked (403) while a moderator has the item hidden.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ResourcePatch" } } }
+      responses:
+        "200": { description: Listing }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+    delete:
+      tags: [Resources]
+      summary: Owner soft delete (409 while an exchange is in progress).
+      responses:
+        "200": { description: Deleted }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /resources/{resourceId}/images/sign:
+    post:
+      tags: [Resources]
+      parameters: [{ $ref: "#/components/parameters/resourceId" }]
+      summary: Signed direct-upload parameters (Cloudinary) or `{provider:"local"}`.
+      responses:
+        "200": { description: Signature }
+  /resources/{resourceId}/images:
+    parameters: [{ $ref: "#/components/parameters/resourceId" }]
+    post:
+      tags: [Resources]
+      summary: Attach a photo by base64 (local storage) or by a URL from our storage. Max 5 per listing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { imageBase64: { type: string }, url: { type: string } } }
+      responses:
+        "201": { description: Listing }
+        "400": { $ref: "#/components/responses/Error400" }
+    delete:
+      tags: [Resources]
+      summary: Remove a photo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [url], properties: { url: { type: string } } }
+      responses:
+        "200": { description: Listing }
+        "404": { $ref: "#/components/responses/Error404" }
+
+  # ---------------- Discovery ----------------
+  /discovery/nearby:
+    get:
+      tags: [Discovery]
+      security: []
+      summary: Listings near a point. Cached in Redis (`X-Cache` header HIT, MISS or BYPASS); the origin is snapped to a ~38 x 19 m geohash cell.
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number } }
+        - { name: lng, in: query, required: true, schema: { type: number } }
+        - { name: radius_m, in: query, schema: { type: integer, enum: [500, 1000, 2000, 5000], default: 5000 } }
+        - { name: category, in: query, description: Repeated or comma separated, schema: { type: array, items: { $ref: "#/components/schemas/Category" } } }
+        - { name: availability, in: query, schema: { type: array, items: { type: string, enum: [AVAILABLE, RESERVED, BORROWED] }, default: [AVAILABLE] } }
+        - { name: sort, in: query, schema: { type: string, enum: [distance, recent], default: distance } }
+        - $ref: "#/components/parameters/limit"
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
+      responses:
+        "200":
+          description: Page of results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Resource" } }
+                  total: { type: integer }
+                  limit: { type: integer }
+                  offset: { type: integer }
+                  has_more: { type: boolean }
+        "400": { $ref: "#/components/responses/Error400" }
+
+  # ---------------- Requests ----------------
+  /requests:
+    post:
+      tags: [Requests]
+      summary: Ask to borrow (dates required for loans) or to receive a donation (verified email; 30/hour).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resourceId]
+              properties:
+                resourceId: { type: integer }
+                requested_start: { type: string, format: date }
+                requested_end: { type: string, format: date }
+                security_deposit_amount: { type: number, minimum: 0 }
+      responses:
+        "201": { description: Created }
+        "400": { $ref: "#/components/responses/Error400" }
+        "404": { $ref: "#/components/responses/Error404" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/approve:
+    post:
+      tags: [Requests]
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      summary: "Owner: PENDING to APPROVED. The item becomes RESERVED and competing requests SUPERSEDED."
+      responses:
+        "200": { description: Request, content: { application/json: { schema: { $ref: "#/components/schemas/ExchangeRequest" } } } }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/reject:
+    post:
+      tags: [Requests]
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      summary: "Owner: PENDING to REJECTED."
+      responses:
+        "200": { description: Request }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/cancel:
+    post:
+      tags: [Requests]
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      summary: "Requester (PENDING or APPROVED) or owner (APPROVED): to CANCELLED."
+      responses:
+        "200": { description: Request }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/pay:
+    post:
+      tags: [Requests]
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      summary: Requester pays the optional mock deposit after approval.
+      responses:
+        "200": { description: Paid }
+        "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/pickup:
+    post:
+      tags: [Requests]
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      summary: "Owner confirms handover: loan to ACTIVE (due date set), donation to COMPLETED."
+      responses:
+        "200": { description: Request }
+        "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/return:
+    post:
+      tags: [Requests]
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      summary: "Requester: ACTIVE or OVERDUE to RETURNED_PENDING_REVIEW."
+      responses:
+        "200": { description: Request }
+        "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/review-return:
+    post:
+      tags: [Requests]
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      summary: Owner confirms the return (COMPLETED) or reports an issue (DISPUTED).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [isOk], properties: { isOk: { type: boolean }, reason: { type: string } } }
+      responses:
+        "200": { description: Result }
+        "409": { $ref: "#/components/responses/Error409" }
+
+  # ---------------- Chat ----------------
+  /requests/{requestId}/messages:
+    parameters: [{ $ref: "#/components/parameters/requestId" }]
+    get:
+      tags: [Chat]
+      summary: Messages of an exchange (the two parties; admins once disputed).
+      responses:
+        "200": { description: Messages, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Message" } } } } }
+        "403": { $ref: "#/components/responses/Error403" }
+    post:
+      tags: [Chat]
+      summary: Send text and/or a base64 photo (30/min).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { text: { type: string, maxLength: 2000 }, imageBase64: { type: string } } }
+      responses:
+        "201": { description: Message, content: { application/json: { schema: { $ref: "#/components/schemas/Message" } } } }
+        "403": { $ref: "#/components/responses/Error403" }
+
+  # ---------------- Notifications ----------------
+  /notifications:
+    get:
+      tags: [Notifications]
+      parameters:
+        - { name: unread, in: query, schema: { type: boolean } }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      summary: Own notifications, newest first, with `unread_count`.
+      responses:
+        "200":
+          description: Page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Notification" } }
+                  total: { type: integer }
+                  unread_count: { type: integer }
+  /notifications/{notificationId}/read:
+    post:
+      tags: [Notifications]
+      parameters: [{ name: notificationId, in: path, required: true, schema: { type: integer } }]
+      summary: Mark one read (other users' ids return 404).
+      responses:
+        "200": { description: Notification }
+        "404": { $ref: "#/components/responses/Error404" }
+  /notifications/read-all:
+    post:
+      tags: [Notifications]
+      summary: Mark all read.
+      responses:
+        "200": { description: "{ updated }" }
+
+  # ---------------- Trust ----------------
+  /reviews:
+    post:
+      tags: [Trust]
+      summary: Review the other party of a finished exchange, once per direction (30/hour).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revieweeId, requestId, rating, comment]
+              properties:
+                revieweeId: { type: integer }
+                requestId: { type: integer }
+                rating: { type: integer, minimum: 1, maximum: 5 }
+                comment: { type: string, maxLength: 1000 }
+      responses:
+        "201": { description: Created }
+        "400": { $ref: "#/components/responses/Error400" }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+
+  # ---------------- Groups ----------------
+  /groups:
+    get:
+      tags: [Groups]
+      security: [{}, { bearer: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: mine, in: query, schema: { type: boolean } }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      summary: Browse groups.
+      responses:
+        "200": { description: Groups, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Group" } } } } }
+    post:
+      tags: [Groups]
+      summary: Create a group (verified email; 5/hour). The creator becomes the owner.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 3, maxLength: 80 }
+                description: { type: string, maxLength: 500 }
+      responses:
+        "201": { description: Group, content: { application/json: { schema: { $ref: "#/components/schemas/Group" } } } }
+        "409": { $ref: "#/components/responses/Error409" }
+  /groups/{groupId}:
+    get:
+      tags: [Groups]
+      security: [{}, { bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/groupId" }]
+      summary: Group detail.
+      responses:
+        "200": { description: Group }
+        "404": { $ref: "#/components/responses/Error404" }
+  /groups/{groupId}/join:
+    post:
+      tags: [Groups]
+      parameters: [{ $ref: "#/components/parameters/groupId" }]
+      summary: Join (idempotent; verified email).
+      responses:
+        "200": { description: Group }
+  /groups/{groupId}/leave:
+    post:
+      tags: [Groups]
+      parameters: [{ $ref: "#/components/parameters/groupId" }]
+      summary: Leave (the owner cannot).
+      responses:
+        "200": { description: Group }
+        "409": { $ref: "#/components/responses/Error409" }
+  /groups/{groupId}/announcements:
+    parameters: [{ $ref: "#/components/parameters/groupId" }]
+    get:
+      tags: [Groups]
+      summary: Members only.
+      responses:
+        "200": { description: "Paged announcements (items: Announcement)" }
+        "403": { $ref: "#/components/responses/Error403" }
+    post:
+      tags: [Groups]
+      summary: Owner only; notifies every other member (10/hour).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, body]
+              properties:
+                title: { type: string, maxLength: 150 }
+                body: { type: string, maxLength: 2000 }
+      responses:
+        "201": { description: Announcement, content: { application/json: { schema: { $ref: "#/components/schemas/Announcement" } } } }
+        "403": { $ref: "#/components/responses/Error403" }
+
+  # ---------------- Reports ----------------
+  /reports:
+    post:
+      tags: [Reports]
+      summary: Report a user or listing (verified email; one open report per target; 10/hour).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_type, target_id, reason]
+              properties:
+                target_type: { type: string, enum: [user, resource] }
+                target_id: { type: integer }
+                reason: { type: string, enum: [spam, inappropriate, unsafe, scam, harassment, other] }
+                details: { type: string, maxLength: 1000 }
+      responses:
+        "201": { description: Created }
+        "400": { $ref: "#/components/responses/Error400" }
+        "404": { $ref: "#/components/responses/Error404" }
+        "409": { $ref: "#/components/responses/Error409" }
+
+  # ---------------- Admin (role admin; 401/403 otherwise) ----------------
+  /admin/analytics/summary:
+    get:
+      tags: [Admin]
+      summary: Users, listings, exchanges and moderation counts.
+      responses:
+        "200": { description: Summary }
+        "403": { $ref: "#/components/responses/Error403" }
+  /admin/audit-log:
+    get:
+      tags: [Admin]
+      parameters: [{ $ref: "#/components/parameters/limit" }, { $ref: "#/components/parameters/offset" }]
+      summary: Admin actions, newest first.
+      responses:
+        "200": { description: Page }
+  /admin/users:
+    get:
+      tags: [Admin]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [all, suspended, unverified, email_verified, community_pending, community_verified], default: all } }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      summary: Search users by name or email.
+      responses:
+        "200": { description: Page }
+  /admin/users/{userId}:
+    get:
+      tags: [Admin]
+      parameters: [{ $ref: "#/components/parameters/userId" }]
+      summary: User detail with activity counts.
+      responses:
+        "200": { description: User }
+  /admin/users/{userId}/suspend:
+    post:
+      tags: [Admin]
+      parameters: [{ $ref: "#/components/parameters/userId" }]
+      summary: Suspend (revokes sessions; not yourself, not admins).
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ReasonBody" } } } }
+      responses:
+        "200": { description: User }
+        "409": { $ref: "#/components/responses/Error409" }
+  /admin/users/{userId}/unsuspend:
+    post:
+      tags: [Admin]
+      parameters: [{ $ref: "#/components/parameters/userId" }]
+      summary: Lift a suspension.
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/NoteBody" } } } }
+      responses:
+        "200": { description: User }
+  /admin/users/{userId}/verification:
+    post:
+      tags: [Admin]
+      parameters: [{ $ref: "#/components/parameters/userId" }]
+      summary: Community verification decision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, reject] }
+                note: { type: string }
+      responses:
+        "200": { description: User }
+        "409": { $ref: "#/components/responses/Error409" }
+  /admin/resources:
+    get:
+      tags: [Admin]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string, enum: [all, hidden, deleted], default: all } }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      summary: Listings including hidden and removed ones.
+      responses:
+        "200": { description: Page }
+  /admin/resources/{resourceId}/hide:
+    post:
+      tags: [Admin]
+      parameters: [{ $ref: "#/components/parameters/resourceId" }]
+      summary: Hide a listing (pending requests rejected; owner notified).
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ReasonBody" } } } }
+      responses:
+        "200": { description: OK }
+        "409": { $ref: "#/components/responses/Error409" }
+  /admin/resources/{resourceId}/unhide:
+    post:
+      tags: [Admin]
+      parameters: [{ $ref: "#/components/parameters/resourceId" }]
+      summary: Restore a hidden listing.
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/NoteBody" } } } }
+      responses:
+        "200": { description: OK }
+  /admin/resources/{resourceId}/remove:
+    post:
+      tags: [Admin]
+      parameters: [{ $ref: "#/components/parameters/resourceId" }]
+      summary: Soft delete a listing (409 while an exchange is in progress).
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ReasonBody" } } } }
+      responses:
+        "200": { description: OK }
+        "409": { $ref: "#/components/responses/Error409" }
+  /admin/reports:
+    get:
+      tags: [Admin]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [all, OPEN, RESOLVED, DISMISSED], default: OPEN } }
+        - { name: type, in: query, schema: { type: string, enum: [user, resource] } }
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/offset"
+      summary: Moderation queue (open reports oldest first).
+      responses:
+        "200": { description: "Paged reports (items: Report)" }
+  /admin/reports/{reportId}/resolve:
+    post:
+      tags: [Admin]
+      parameters: [{ name: reportId, in: path, required: true, schema: { type: integer } }]
+      summary: Close a report, optionally acting on its target. The report reopens if the action is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome, note]
+              properties:
+                outcome: { type: string, enum: [resolved, dismissed] }
+                action: { type: string, enum: [none, hide_resource, remove_resource, suspend_user], default: none }
+                note: { type: string, minLength: 3 }
+      responses:
+        "200": { description: Closed }
+        "400": { $ref: "#/components/responses/Error400" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /disputes:
+    get:
+      tags: [Admin]
+      summary: Deposit disputes.
+      responses:
+        "200": { description: Disputes }
+  /disputes/{disputeId}/resolve:
+    post:
+      tags: [Admin]
+      parameters: [{ name: disputeId, in: path, required: true, schema: { type: integer } }]
+      summary: Rule on a dispute.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refundRequester]
+              properties:
+                refundRequester: { type: boolean }
+                adminNotes: { type: string }
+      responses:
+        "200": { description: Resolved }
+        "409": { $ref: "#/components/responses/Error409" }

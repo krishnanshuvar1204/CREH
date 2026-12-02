@@ -29,14 +29,14 @@
 | Item | State |
 |---|---|
 | Stack in use | React 19 + Vite + Tailwind v4 + react-map-gl/Mapbox + React Query + Axios (frontend); Express 5 + TypeORM + PostgreSQL/PostGIS (backend) |
-| Stack in PRD but unused | Redis/ioredis & BullMQ (installed, **zero usage**), Zod (installed, **zero usage**), Zustand (installed, unused), Resend, Cloudinary, FCM, Jest/Supertest/Playwright, Docker, CI |
+| Stack in PRD but unused | *(baseline)* Redis/BullMQ, Zod, Zustand, Resend, Cloudinary, FCM, Jest/Playwright, Docker, CI. **Now:** all in use except FCM (P5-06 not built) and automated tests (dropped, D-007). |
 | Backend size | ~14 files, ~900 LOC, 5 controllers, 6 entities, 1 router file (rest of routes inline in `index.ts`) |
 | Frontend size | 5 pages + 2 components, ~2,300 LOC; UI polish is ahead of backend maturity |
 | Tests / CI / Docker / migrations | Testing policy: **manual by devs** (no automated suites). Phase 0 added: migrations (`synchronize` off), `docker-compose.yml`, lint/typecheck/build CI workflow, `docs/manual-tests/` |
-| Current phase | **Phase 5 — built, awaiting dev sign-off** (Phases 0–4 also still awaiting sign-off; see §6). Snapshot sections 2–4 below describe the *original* audit baseline `58b8de5`; where Phase 0 changed things, the tracker rows are updated and marked. |
+| Current phase | **Phase 8 — built, awaiting dev sign-off; P8-03 regression pass is the dev's to run** (Phases 0–7 also still awaiting sign-off; see §6). Snapshot sections 2–4 below describe the *original* audit baseline `58b8de5`; where Phase 0 changed things, the tracker rows are updated and marked. |
 | Mock data | Discovery already falls back to hard-coded mock items when the API fails; policy is to keep and formalise this (§7b) |
 
-**Overall v1 functional-requirement progress (34 FRs):** 14 done, 6 partial, 14 not started → **≈ 50 %** (Phases 1–3 built, awaiting sign-off) (done = 1, partial = 0.5).
+**Overall v1 functional-requirement progress (34 FRs):** 23 done, 3 partial, 8 not started → **≈ 71 %** (Phases 1–7 built, awaiting sign-off) (done = 1, partial = 0.5).
 
 | Epic | FRs | ✅ | 🟡 | ❌ | Approx. % |
 |---|---|---|---|---|---|
@@ -44,9 +44,9 @@
 | B Resources | 5 | 4 | 1 | 0 | 90 % |
 | C Discovery | 5 | 5 | 0 | 0 | 100 % |
 | D Requests | 6 | 0 | 4 | 2 | 33 % |
-| E Notifications | 4 | 0 | 0 | 4 | 0 % |
-| F Trust | 4 | 0 | 1 | 3 | 13 % |
-| G Admin | 4 | 0 | 0 | 4 | 0 % |
+| E Notifications | 4 | 0 | 3 | 1 | 38 % |
+| F Trust | 4 | 3 | 1 | 0 | 88 % |
+| G Admin | 4 | 4 | 0 | 0 | 100 % |
 
 ---
 
@@ -94,24 +94,24 @@
 | D-4 | Approve→RESERVED, pickup→BORROWED | 🟡 | Resource stays AVAILABLE after accept; goes BORROWED on deposit payment; no pickup step. |
 | D-5 | Return schedule + overdue flag | ❌ | No `due_date`, no sweep. |
 | D-6 | Donations skip return | ❌ | `is_donation` stored but flow identical to loans. |
-| E-1…E-3 | Notifications (in-app, email, reminders) | 🟡 | **P5:** `notifications` entity + API, BullMQ email queue with retry/backoff, reminder sweep, bell UI. Awaiting sign-off. E-4 (announcements) comes with groups in Phase 6. |
-| F-1 | Ratings & reviews after completion | 🟡 | Backend endpoints exist. **P0:** reviewer must be a party of the request and reviewee the other party; rating 1–5 validated. Still no UI, no completed-exchange check, no uniqueness (Phase 6). |
-| F-2 | Reputation score derived | ❌ | Column exists; never computed; UI hard-coded. |
-| F-3 | Verified + milestone badges | ❌ | — |
-| F-4 | Community groups & announcements | ❌ | — |
-| G-1 | Admin user list/search/suspend/verify | ❌ | — |
-| G-2 | Resource moderation + resolve reports | ❌ | — |
-| G-3 | User reports + moderation queue | ❌ | — |
-| G-4 | Analytics dashboard | ❌ | — |
+| E-1…E-3 | Notifications (in-app, email, reminders) | 🟡 | **P5:** `notifications` entity + API, BullMQ email queue with retry/backoff, reminder sweep, bell UI. Awaiting sign-off. E-4 (announcements) delivered with groups in **P6** (awaiting sign-off). |
+| F-1 | Ratings & reviews after completion | ✅ | **P6:** only parties of a finished exchange, one per direction (unique index), rating 1–5, public lists expose `{id,name}` only, review prompt + profile UI. Awaiting sign-off. |
+| F-2 | Reputation score derived | ✅ | **P6:** formula + async BullMQ recompute + Redis cache, `GET /users/:id/reputation`; UI shows the real score. Awaiting sign-off. |
+| F-3 | Verified + milestone badges | ✅ | **P6:** computed from live stats (verified, first exchange, 5/25 exchanges, generous giver, super lender, top rated). Awaiting sign-off. |
+| F-4 | Community groups & announcements | 🟡 | **P6:** open groups, join/leave, owner announcements → notifications (E-4). No invites/moderation/delete-group yet. Awaiting sign-off. |
+| G-1 | Admin user list/search/suspend/verify | ✅ | **P7:** `/admin/users` search + filters, suspend/unsuspend (sessions revoked), community verification approve/decline, admin UI. Awaiting sign-off. |
+| G-2 | Resource moderation + resolve reports | ✅ | **P7:** hide/restore/remove listings (`hidden_at`), report resolution can trigger them. Awaiting sign-off. |
+| G-3 | User reports + moderation queue | ✅ | **P7:** `POST /reports`, oldest-first queue, resolve/dismiss with audit trail and reporter notice. Awaiting sign-off. |
+| G-4 | Analytics dashboard | ✅ | **P7:** `GET /admin/analytics/summary` + Overview page. Awaiting sign-off. |
 
 ### Non-functional requirement status
 | NFR | Status | Note |
 |---|---|---|
-| Security (JWT verify, ownership, validation, parameterized queries) | 🟡 | **P1:** short-lived access + rotating refresh tokens, auth rate limiting, password policy. **P0:** JWT middleware, ownership/role checks, Zod validation on all inputs, no secret fallback, CORS restricted, password hash and user home location no longer returned by the API, image type/size checks. Still missing: rate limits on write endpoints, helmet (Phase 8). |
+| Security (JWT verify, ownership, validation, parameterized queries) | ✅ | **P8:** route-by-route audit ([docs/security-audit.md](docs/security-audit.md)); helmet, per-client read/write + content rate limits, 100 kB body default, HS256 pinned, production config guard, chat/lifecycle email leaks fixed, `npm audit` gate in CI. Residual risks listed in the audit (in-memory rate-limit store, tokens in localStorage). |
 | Privacy (obfuscated location until approval) | 🟡 | **P3:** discovery, `GET /resources/:id` (non-owners) and the borrower's pending/rejected requests return a deterministic 100–300 m offset pin; distance rounded to 50 m. Exact pickup flows through once a request is accepted (reworked in Phase 4). |
-| Performance (P95 < 300 ms) | ❌ | Unmeasured; no cache. |
-| Observability | 🟡 | **P0:** pino structured logs with request id, `/api/health` checks the DB. No error tracking or metrics yet (Phase 8). |
-| Maintainability (OpenAPI, typed, layered) | ❌ | No OpenAPI, no migrations. PRD's ≥ 70 % automated coverage target is **replaced by manual test checklists** (§7a). |
+| Performance (P95 < 300 ms) | 🟡 | **P8:** Redis discovery cache (geohash-8 cells, generation invalidation), GiST index. Not yet measured at scale (P8-03c spot check is manual). |
+| Observability | ✅ | pino logs with request id, `/api/health`; **P8:** Sentry adapters for API, worker and browser (opt-in via DSN). No metrics dashboard (out of scope). |
+| Maintainability (OpenAPI, typed, layered) | ✅ | **P8:** `docs/openapi.yaml` (served at `/api/openapi.yaml`), release baseline migration, architecture/ER doc, runbook. Coverage target replaced by manual checklists (§7a). |
 | Usability (responsive, empty/loading/error states) | 🟡 | Good UI work. Mock-data fallback is intentional; it must be visibly labelled so it doesn't mask real failures (§7b). |
 
 ---
@@ -133,7 +133,7 @@
 | V11 | Request fields | dates, due_date, timestamps, `owner_id` | **P4:** `owner_id`, `requested_start/end`, `due_date`, `approved_at/picked_up_at/returned_at` | Done (awaiting sign-off). |
 | V12 | Map provider | Mapbox recommended | Mapbox ✅ | Aligned. |
 | V13 | Layering | modules: auth/users/resources/geo/requests… + services | ~~fat controllers, inline routes~~ → **resolved in P0**: routes → controllers → services, Zod schemas, middleware | Done (awaiting sign-off). |
-| V14 | Schema mgmt | migrations | ~~`synchronize: true`~~ → **resolved in P0**: baseline + AddUserRole migrations | Done (awaiting sign-off). Existing dev DBs must be recreated (README). |
+| V14 | Schema mgmt | migrations | ~~`synchronize: true`~~ → P0 migrations → P4–P7 `db:setup` (synchronize) → **P8: `ReleaseBaseline` migration is the source of truth**; `db:setup` local-only; `db:baseline` adopts existing dev DBs | Done (awaiting sign-off). |
 
 ---
 
@@ -164,10 +164,10 @@
 | 2 | Resource sharing core | 2 | ~0 (dev sign-off pending) | _TBD_ | 🟡 built, awaiting sign-off |
 | 3 | Location-based discovery | 3 | ~0 (dev sign-off pending) | _TBD_ | 🟡 built, awaiting sign-off |
 | 4 | Request & exchange lifecycle | 4 | ~0 (dev sign-off pending) | _TBD_ | 🟡 built, awaiting sign-off |
-| 5 | Notifications | 5 | 21 | _TBD_ | ❌ |
-| 6 | Trust & community | 6 | ~22 | _TBD_ | ❌ |
-| 7 | Admin & moderation | 7 | ~16 | _TBD_ | 🟡 (disputes only) |
-| 8 | Hardening & release | 8 | ~22 | _TBD_ | ❌ |
+| 5 | Notifications | 5 | ~0 (dev sign-off pending) | _TBD_ | 🟡 built, awaiting sign-off |
+| 6 | Trust & community | 6 | ~0 (dev sign-off pending) | _TBD_ | 🟡 built, awaiting sign-off |
+| 7 | Admin & moderation | 7 | ~0 (dev sign-off pending) | _TBD_ | 🟡 built, awaiting sign-off |
+| 8 | Hardening & release | 8 | ~4 (P8-03 manual regression) | _TBD_ | 🟡 built, regression pass pending |
 
 ### Phase 0 — Stabilize & align foundation  *(blocking; do first)*
 **Goal:** make the existing code safe to build on. Nothing below adds user-visible features.
@@ -297,23 +297,54 @@
 - Not built: P5-06 (push/SMS), per-user email preferences/unsubscribe, deep links from a notification to its request (the dropdown links to the dashboard).
 
 ### Phase 6 — Trust & community  *(FR-F-1…4)*
-- [ ] **P6-01** Reviews: only participants of a `COMPLETED/RETURNED` request, one per direction (unique constraint), rating 1–5 validated. *(5 SP)*
-- [ ] **P6-02** Reputation formula (weighted rating + log-dampened completions + verification bonus), async recompute job, Redis cache, `GET /users/:id/reputation`; remove hard-coded `5.0` in UI. *(6 SP)*
-- [ ] **P6-03** Badges (verified + milestone). *(4 SP)*
-- [ ] **P6-04** Community groups: create/join, group announcements → notifications. *(6 SP)*
-- [ ] **P6-05** Frontend: review prompt after return, profile reputation/reviews, group pages. *(3 SP)*
+- [~] **P6-01** Reviews: only participants of a `COMPLETED/RETURNED` request, one per direction (unique constraint), rating 1–5 validated. *(5 SP)*
+- [~] **P6-02** Reputation formula (weighted rating + log-dampened completions + verification bonus), async recompute job, Redis cache, `GET /users/:id/reputation`; remove hard-coded `5.0` in UI. *(6 SP)*
+- [~] **P6-03** Badges (verified + milestone). *(4 SP)*
+- [~] **P6-04** Community groups: create/join, group announcements → notifications. *(6 SP)*
+- [~] **P6-05** Frontend: review prompt after return, profile reputation/reviews, group pages. *(3 SP)*
+
+**Build notes / deviations (2026-12-02):**
+- Checklist: [docs/manual-tests/phase-6.md](docs/manual-tests/phase-6.md). A dev runs it, ticks it, then flips `[~]` → `[x]`.
+- **Schema:** `npm run db:setup` (no migration file, as in Phases 4–5) adds `community_groups`, `group_members`, `group_announcements`, the unique index `UQ_reviews_request_reviewer`, the `review_received` / `group_announcement` notification types, and changes the `users.reputation_score` default from 5.00 to **4.00** (the neutral starting score). Existing rows keep their old value until `npm run reputation:recompute`.
+- **Reviews:** allowed for either party once the request is `COMPLETED` or `RESOLVED_*` (donations complete at pickup, so they are reviewable). `RETURNED_PENDING_REVIEW` is deliberately excluded: the owner has not confirmed yet. Duplicate -> 409. `GET /users/:id/reviews` no longer returns the reviewer's full user record (it used to include the email); it returns `{total, items[{reviewer:{id,name}, resource_title…}]}` with `limit/offset`. New `GET /users/me/pending-reviews` drives the review prompt.
+- **Reputation formula:** time-weighted mean of received ratings pulled toward 4.0 by 3 virtual reviews (365-day half-life) + `min(0.4, 0.2·log10(1+completed))` + verification bonus (0.05 email, 0.2 community), capped to 0–5, 2 decimals. Constants live at the top of `services/reputationService.ts`; these are assumptions, adjust freely.
+- **Async + cache:** a `reputation` BullMQ queue (2 s debounce per user) recomputes after a review or when an exchange finishes (donation pickup, confirmed return, dispute resolution). With the queue off or Redis down it computes inline. `GET /users/:id/reputation` is public and cached in Redis for 5 min (`lib/cache.ts`, best effort). `GET /users/:id/reputation` returns the name, score, counts and badges only.
+- **Badges** are computed on read (not stored), so changing a rule needs no backfill.
+- **Groups:** open membership (no invites). Creating and joining need a verified email; reading the group list/detail is public (members-only announcements). Only the creator (owner) posts announcements and cannot leave. Posting notifies every other member (in-app + email through the existing queue). Names are unique case-insensitively. Not built: group delete/rename, member removal, moderation (Phase 7), group-scoped discovery.
+- **Frontend:** dashboard shows the real reputation, badges and a "Leave a review" button on finished exchanges; new `/users/:id` (reputation + reviews), `/groups`, `/groups/:id`; "Groups" in the header; Discovery's owner name links to the profile and no longer shows a fake 5.0. Mock fixtures in `mocks/trust.ts`.
+- Noted, not changed: lifecycle responses of `/requests/:id/*` still serialize both parties' full user rows (email, phone). Tighten in the Phase 8 security pass.
 
 ### Phase 7 — Admin & moderation  *(FR-G-1…4)*
-- [ ] **P7-01** Admin role gate on `/admin/*`; user list/search/suspend/verify (suspended users blocked at auth). *(5 SP)*
-- [ ] **P7-02** Resource moderation (hide/remove). *(3 SP)*
-- [ ] **P7-03** Reports (users/resources) + moderation queue + resolve. Existing dispute panel folded into the queue or kept alongside. *(5 SP)*
-- [ ] **P7-04** `GET /admin/analytics/summary` + dashboard UI (users, listings, exchanges, category mix, request-to-decision time). *(8 SP)*
+- [~] **P7-01** Admin role gate on `/admin/*`; user list/search/suspend/verify (suspended users blocked at auth). *(5 SP)*
+- [~] **P7-02** Resource moderation (hide/remove). *(3 SP)*
+- [~] **P7-03** Reports (users/resources) + moderation queue + resolve. Existing dispute panel folded into the queue or kept alongside. *(5 SP)*
+- [~] **P7-04** `GET /admin/analytics/summary` + dashboard UI (users, listings, exchanges, category mix, request-to-decision time). *(8 SP)*
+
+**Build notes / deviations (2026-12-02):**
+- Checklist: [docs/manual-tests/phase-7.md](docs/manual-tests/phase-7.md). A dev runs it, ticks it, then flips `[~]` → `[x]`.
+- **Schema** (via `npm run db:setup`, no migration file): new `reports` and `audit_logs` tables, `resources.hidden_at` / `hidden_reason`, and the `moderation_notice` notification type.
+- **Gate:** all admin routes live under `/admin/*` behind one `requireAuth + requireAdmin` router. The Phase 4 `GET /disputes` and `POST /disputes/:id/resolve` keep their paths (kept alongside, not folded into the report queue); the UI shows them under the "Disputes" tab.
+- **Users:** `GET /admin/users?q&status&limit&offset`, `GET /admin/users/:id`, `POST …/suspend {reason}`, `…/unsuspend`, `…/verification {decision: approve|reject, note}`. Suspending revokes all refresh tokens and `requireAuth` rejects suspended users on every call. Admin accounts cannot be suspended and nobody can suspend themselves. Approving verification also triggers a reputation recompute (verification bonus). Suspension does **not** cancel the user's in-flight exchanges; their listings leave discovery (existing rule).
+- **Listings:** *hide* keeps the row and history, removes it from discovery, blocks new requests and owner edits, rejects PENDING requests, and returns 404 to everyone except the owner and admins; exchanges already in flight continue. *Remove* is a soft delete and is refused (409) while an exchange is in flight (hide first). Owners and reporters get a `moderation_notice` (in-app + email) with the reason.
+- **Reports:** any verified member can report a user or listing (reasons: spam, inappropriate, unsafe, scam, harassment, other; one open report per reporter+target via a partial unique index). Resolving requires a note and takes `outcome` (resolved/dismissed) + optional `action` (`hide_resource`, `remove_resource`, `suspend_user`, applied to the listing or its owner). The report is claimed atomically first; if the action is refused it is reopened so nothing is lost. The reporter is told it was reviewed (not what action was taken).
+- **Analytics:** plain COUNT/AVG queries (users, listings by category/availability, exchanges by status, average hours from request to approval, completion rate, open reports/disputes). "Request-to-decision" covers approvals only because declines carry no timestamp. No caching; fine at current size.
+- **Audit log:** every admin action writes `audit_logs` (`GET /admin/audit-log`), shown on the Overview page.
+- **Frontend:** `/admin` is now a tabbed console (Overview, Users, Listings, Reports, Disputes); "Report this listing" in the Discovery detail panel and "Report this user" on `/users/:id`. Mock fixtures in `mocks/admin.ts`.
+- Not built: bulk actions, appeal flow, report-reason analytics, deleting group content (groups have no moderation yet), admin management of other admins (role changes are SQL only).
 
 ### Phase 8 — Hardening & release
-- [ ] **P8-01** Redis cache for nearby search (geohash+radius+filter key, TTL, invalidation on listing change). *(6 SP)*
-- [ ] **P8-02** Security pass: authz audit of every route, validation sweep, rate limits on writes, helmet, secrets review. *(5 SP)*
+- [~] **P8-01** Redis cache for nearby search (geohash+radius+filter key, TTL, invalidation on listing change). *(6 SP)*
+- [~] **P8-02** Security pass: authz audit of every route, validation sweep, rate limits on writes, helmet, secrets review. *(5 SP)*
 - [ ] **P8-03** Full manual regression pass over every phase checklist, including the end-to-end journey (register→verify→list→discover→request→return→review) on desktop and mobile widths; manual latency spot-checks on nearby search; fix findings. *(4 SP)*
-- [ ] **P8-04** Docs: OpenAPI spec, README, ER diagram, runbook; error tracking (Sentry) on API + client. *(5 SP)*
+- [~] **P8-04** Docs: OpenAPI spec, README, ER diagram, runbook; error tracking (Sentry) on API + client. *(5 SP)*
+
+**Build notes / deviations (2026-12-02):**
+- Checklist: [docs/manual-tests/phase-8.md](docs/manual-tests/phase-8.md). P8-03 *is* the dev's regression pass, so it stays `[ ]` until a dev runs every phase checklist and the end-to-end journey at desktop and mobile widths.
+- **P8-01 cache:** `services/discoveryCache.ts`. Key = generation + geohash-8 of the origin (~38 × 19 m) + radius + sorted filters + sort + page; TTL `DISCOVERY_CACHE_TTL_SECONDS` (60, 0 disables). The origin is **snapped to the cell centre for the query too** (max ~21 m shift), so cached and fresh answers are identical. Invalidation bumps `discovery:gen` on create/edit/pause/delete/photos, every request action, dispute resolution, hide/unhide/remove, suspend/unsuspend, verification decisions and owner renames. Owner reputation in results can be ≤ TTL stale. `X-Cache: HIT|MISS|BYPASS`; Redis down → BYPASS.
+- **P8-02 security:** see [docs/security-audit.md](docs/security-audit.md). Two real leaks fixed: lifecycle action responses and chat messages exposed the other party's full user row (email, phone, address). helmet; body limit 100 kB except the 3 base64 image routes (12 MB); per-client read/write budgets (`RATE_LIMIT_*_PER_15MIN`, keyed by account when a token is sent) plus content limits (listings, requests, reviews, reports, groups, announcements, chat); JWT HS256 pinned; `TRUST_PROXY`; production boot guard (secret length, dev routes, rate limits, CORS, console email); `seed` refuses in production; `/uploads` hardened; graceful shutdown; `npm audit fix` (body-parser high, cross-spawn critical) and CI audit gate. Rate-limit counters are in memory per instance (accepted; Redis store later).
+- **P8-04 docs + release:** `docs/openapi.yaml` (62 operations, checked against the route table), `docs/architecture.md` (components + mermaid ER), `docs/runbook.md`, README rewrite. **Schema management changed:** `src/migration/*-ReleaseBaseline.ts` generated from the entities (verified: runs on an empty DB, reverts, and a second `migration:generate` finds no changes); old migrations moved to `backend/legacy-migrations/` (not run). `npm run db:baseline` (`migration:run --fake`) adopts an existing `db:setup` database. Data source paths are now relative so `npm run build` + `node dist/index.js` / `dist/worker.js` / `db:migrate:prod` work; CI builds the backend.
+- **Error tracking:** `lib/errorTracking.ts` (API + worker) and `frontend/src/lib/errorTracking.ts` load Sentry only when `SENTRY_DSN` / `VITE_SENTRY_DSN` is set (lazy import; separate frontend chunk). Events carry user id and request id only; bodies, cookies and auth headers stripped. Frontend adds an `ErrorBoundary` and reports API 5xx with the request id. Not exercised against a real Sentry project.
+- Not built: Dockerfiles / hosting config (runbook describes plain Node deployment), metrics dashboard, Redis-backed rate-limit store, httpOnly refresh cookie.
 
 ---
 
@@ -364,3 +395,6 @@ Automated test suites (see §7a), native apps, AI recommendations, QR handover, 
 | 2026-11-30 | Phase 3 | P3-01…P3-05 built (geography migration + GiST, `/discovery/nearby` with validated radius/category/availability/sort/pagination, deterministic location obfuscation, discovery UI rewrite with home-location default, `seed:discovery` fixtures, phase-3 checklist). Marked `[~]`. | AI-run: backend `tsc` clean; frontend `tsc -b`, `vite build` pass, oxlint clean for touched files. Against a throwaway PostGIS container: migration up/down/up (column type `geography(Point,4326)`); curl checks on the fixtures: radius 500/1000/2000/5000 include and exclude the expected items (the 500 m-sharing-radius item, the paused item and the RESERVED item behave correctly), category list (comma form), availability combos, `sort=recent`, limit/offset pages with correct `total`, 400s for radius 3000, bad category, `UNAVAILABLE`, `limit=100`; returned pin differs from the DB point, is identical across calls, `distance_m` multiples of 50; anonymous `GET /resources/:id` obfuscated, owner gets exact, bad token still public; `EXPLAIN ANALYZE` with `enable_seqscan=off` on the 11-row test table uses `Index Scan using IDX_6d9de077c3d0e3dafe3f31207a` (8 ms; a large-table plan and 5 km latency are **not** measured). **Not run:** the borrower request-location reveal rule (PENDING vs ACCEPTED), browser testing of the Discovery UI, Mapbox. **Dev sign-off of docs/manual-tests/phase-3.md required.** |
 | 2026-11-30 | Phase 4 | P4-01…P4-07 built (state machine table, dated requests, approve/reject/cancel/pickup/return endpoints, locked approval with supersede + unique occupying index, donation shortcut, overdue sweep, frontend dashboards/form, optional deposit per D-001). Marked `[~]`. | AI-run: backend `tsc` clean; frontend `tsc -b` + `vite build` pass. Scripted API run against a fresh PostGIS DB (43 checks, all pass): date validation (missing/past/reversed/over-limit), 403 for wrong party and 409 for wrong state on every action, **concurrent approval of two requests → exactly one 200 and one 409, loser SUPERSEDED, item RESERVED**, cancel frees the item, full loan flow with deposit (pickup blocked until paid), exact vs obfuscated location by status, no email leak, delete blocked mid-exchange, overdue sweep → OVERDUE → return → COMPLETED, dispute → admin resolve, donation request/pickup → COMPLETED, reject, 401 unauthenticated. **Not browser-tested** (dashboard actions, date form); **not run:** repeated race runs under load, `EXPLAIN` of the sweep. **Dev sign-off of docs/manual-tests/phase-4.md required.** |
 | 2026-12-01 | Phase 5 | P5-01…P5-05 built (notifications entity + endpoints, BullMQ email queue with retry/backoff, repeatable reminder sweep + delayed due-soon job replacing the Phase 4 timer, lifecycle event emission, header notification centre). Marked `[~]`. | AI-run: backend `tsc` clean; frontend `tsc -b`, `vite build` pass, oxlint clean on touched files. Against the local PostGIS + Redis containers: full loan flow creates the expected notifications for the right recipient and each email goes `sent`; foreign `/read` → 404, anon → 401, `limit=500` → 400, read-all → unread 0; due-soon fires once; ACTIVE past due → OVERDUE with borrower+owner notices and the day-3 reminder for both, no duplicates on later sweeps; bad Resend key → 3 attempts with backoff then `failed`; **Redis stopped → request created in ~1 s, email stays `pending`, then `sent` after Redis returns (sweep re-queued 1)**. A first run exposed a hang when Redis was down (BullMQ `add` waits for the connection), fixed with a timeout. **Not browser-tested** (bell UI); **not run:** standalone `npm run worker`, `QUEUE_ENABLED=false`, real Resend delivery. **Dev sign-off of docs/manual-tests/phase-5.md required.** |
+| 2026-12-02 | Phase 6 | P6-01…P6-05 built (review rules + unique index, reputation formula with async BullMQ recompute and Redis cache, computed badges, community groups with announcements, review prompt/profile/groups UI, backfill script). Marked `[~]`. | AI-run: backend `tsc` clean; frontend `tsc -b`, `vite build` pass. Against throwaway PostGIS + Redis containers: review before completion → 409, rating 9 → 400, non-party → 400, valid → 201, duplicate → 409, reverse-direction review → 201; reputation 4.36 / 4.11 after 5★ / 4★ reviews with `first_exchange` badge and `completed_exchanges` 1; review list has no email; `review_received` notification sent; pending-reviews empties after reviewing; groups: create 201, duplicate name any-case 409, double join idempotent, member post 403, owner post 201 + member notification, non-member list 403 / anonymous 401, owner leave 409, member leave 200, unknown group 404; Redis key `reputation:v2:1` written; backfill script ran. **Not run:** browser testing of the new pages/modal, Redis-down inline fallback, `QUEUE_ENABLED=false`, unverified-user group create (403), the 25-exchange and top-rated badges. **Dev sign-off of docs/manual-tests/phase-6.md required.** |
+| 2026-12-02 | Phase 7 | P7-01…P7-04 built (admin router gate, user list/suspend/verification decisions, listing hide/restore/remove, reports + moderation queue, analytics summary, audit log, tabbed admin UI, report buttons). Marked `[~]`. | AI-run: backend `tsc` clean; frontend `tsc -b` + `vite build` pass. Against throwaway PostGIS + Redis containers: `/admin/*` → 401 anon / 403 member / 200 admin; user search + invalid filter 400; suspend: empty reason 400, self 400, success 200, suspended user 403 on API and login, duplicate 409, unsuspend restores login; verification reject-without-pending 409, approve 200, duplicate 409; hide: pending request → REJECTED, anonymous/member 404, owner/admin read, gone from discovery, owner edit 403, new request 404, duplicate hide 409, unhide restores; remove blocked by an approved exchange (409); reports: self 400, duplicate 409, unknown 404, bad reason 400, unverified 403, dismissed+action 400, closed re-resolve 409, refused action (exchange in progress / suspending self) leaves report OPEN, hide via report 200 with audit entries and reporter notification; analytics figures matched psql counts (3 users, 3 listings, request statuses); audit log newest first. **Not run:** browser testing of the admin console and report modals, suspending a user with in-flight exchanges, removal of an idle listing via UI, `state=deleted` listing. **Dev sign-off of docs/manual-tests/phase-7.md required.** |
+| 2026-12-02 | Phase 8 | P8-01, P8-02, P8-04 built (Redis discovery cache with geohash keys + generation invalidation; security pass: helmet, body limits, per-client and content rate limits, JWT alg pinning, production guards, two email/phone leaks fixed, dependency fixes + CI audit; OpenAPI, architecture/ER, runbook, security audit, README; release baseline migration + compiled build; Sentry adapters). Marked `[~]`; P8-03 left `[ ]` for the dev regression pass. | AI-run: backend `tsc` + `npm run build` clean; frontend `tsc -b`, `vite build` pass, oxlint clean on new files. Against throwaway PostGIS + Redis: `X-Cache` MISS→HIT, same-cell point HIT, filter order shares a key, hide/unhide/edit/request actions invalidate (next call MISS with fresh data), Redis stopped → BYPASS in 73 ms; helmet headers present, no `X-Powered-By`; 200 kB body → 413 on normal routes, accepted on the image route; write budget 40 → 41st write 429 with RateLimit headers while another account is unaffected; 11th report/hour 429; lifecycle and chat responses contain no emails; production guard and seed refusal trigger; Phase 6 and Phase 7 API scripts re-run on a fresh DB with the same results as before (one apparent difference traced to a hard-coded id in the test script; 409 for removal during an exchange re-confirmed); baseline migration up/down/up on empty DBs, `migration:generate` → no changes, `--fake` adopts a `db:setup` DB; `node dist/index.js` serves health/discovery/openapi; all 61 router operations present in the OpenAPI file. **Not run:** browser/mobile regression and the end-to-end journey (P8-03), latency at scale, real Sentry delivery, standalone `dist/worker.js`. **Dev sign-off of docs/manual-tests/phase-8.md required.** |

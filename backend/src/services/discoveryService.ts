@@ -18,7 +18,7 @@ export interface DiscoveryParams {
 const DISTANCE_STEP_M = 50;
 
 // Public discovery search. Filters on the real (private) location, but only ever returns an obfuscated pin and a
-// distance rounded to 50 m. Excludes soft-deleted listings, paused listings, and listings of suspended/deleted owners.
+// distance rounded to 50 m. Excludes soft-deleted and admin-hidden listings, paused listings, and listings of suspended/deleted owners.
 export const searchNearby = async (p: DiscoveryParams) => {
     const origin = "ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography";
     const args: unknown[] = [p.lng, p.lat, p.radius_m, p.availability];
@@ -43,7 +43,7 @@ export const searchNearby = async (p: DiscoveryParams) => {
                 COUNT(*) OVER() AS total
            FROM resources r
            JOIN users u ON u.id = r."ownerId"
-          WHERE r.deleted_at IS NULL
+          WHERE r.deleted_at IS NULL AND r.hidden_at IS NULL
             AND u.suspended_at IS NULL AND u.deleted_at IS NULL
             AND r.availability = ANY($4::resources_availability_enum[])
             AND ST_DWithin(r.location, ${origin}, $3)

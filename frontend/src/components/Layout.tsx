@@ -1,5 +1,5 @@
 import { Outlet, Link, useNavigate } from "react-router-dom";
-import { HeartHandshake, User, Map, MailWarning } from "lucide-react";
+import { HeartHandshake, User, Map, MailWarning, Users } from "lucide-react";
 import { useAuthStore } from "../stores/authStore";
 import { signOut } from "../lib/api";
 import NotificationBell from "./NotificationBell";
@@ -25,6 +25,10 @@ export default function Layout() {
               <Link to="/discover" className="text-gray-600 hover:text-emerald-600 flex items-center space-x-1">
                 <Map className="w-5 h-5" />
                 <span className="hidden sm:inline">Discover</span>
+              </Link>
+              <Link to="/groups" className="text-gray-600 hover:text-emerald-600 flex items-center space-x-1">
+                <Users className="w-5 h-5" />
+                <span className="hidden sm:inline">Groups</span>
               </Link>
               {token && <NotificationBell />}
 

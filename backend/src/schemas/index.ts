@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { ReportReason, ReportStatus, ReportTargetType } from "../entity/Report";
+import { VerificationStatus } from "../entity/User";
 import { ResourceAvailability, ResourceCategory, ResourceType, SHARING_RADII_M } from "../entity/Resource";
 
 const id = z.coerce.number().int().positive();
@@ -178,4 +180,62 @@ export const listNotificationsSchema = z.object({
         .transform((v) => v === "true" || v === "1"),
     limit: z.coerce.number().int().min(1).max(50).default(20),
     offset: z.coerce.number().int().min(0).default(0),
+});
+
+// ---- Reputation / reviews list ----
+export const pageQuerySchema = z.object({
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    offset: z.coerce.number().int().min(0).default(0),
+});
+
+// ---- Community groups (P6-04) ----
+export const createGroupSchema = z.object({
+    name: z.string().trim().min(3, "Name must be at least 3 characters").max(80),
+    description: z.string().trim().max(500).optional(),
+});
+export const listGroupsSchema = pageQuerySchema.extend({
+    q: z.string().trim().max(80).optional(),
+    mine: z
+        .enum(["true", "false", "1", "0"])
+        .optional()
+        .transform((v) => v === "true" || v === "1"),
+});
+export const announcementSchema = z.object({
+    title: z.string().trim().min(1).max(150),
+    body: z.string().trim().min(1).max(2000),
+});
+
+// ---- Admin & moderation (Phase 7) ----
+const searchText = z.string().trim().max(100).optional();
+const reasonText = z.string().trim().min(3, "Give a short reason (3+ characters)").max(1000);
+const optionalNote = z.string().trim().max(1000).optional();
+
+export const adminUsersQuerySchema = pageQuerySchema.extend({
+    q: searchText,
+    status: z.enum(["all", "suspended", ...Object.values(VerificationStatus)] as [string, ...string[]]).default("all"),
+});
+export const suspendUserSchema = z.object({ reason: reasonText });
+export const noteSchema = z.object({ note: optionalNote });
+export const verificationDecisionSchema = z.object({ decision: z.enum(["approve", "reject"]), note: optionalNote });
+
+export const adminResourcesQuerySchema = pageQuerySchema.extend({
+    q: searchText,
+    state: z.enum(["all", "hidden", "deleted"]).default("all"),
+});
+export const reasonSchema = z.object({ reason: reasonText });
+
+export const createReportSchema = z.object({
+    target_type: z.enum(ReportTargetType),
+    target_id: id,
+    reason: z.enum(ReportReason),
+    details: z.string().trim().max(1000).optional(),
+});
+export const adminReportsQuerySchema = pageQuerySchema.extend({
+    status: z.enum(["all", ...Object.values(ReportStatus)] as [string, ...string[]]).default(ReportStatus.OPEN),
+    type: z.enum(ReportTargetType).optional(),
+});
+export const resolveReportSchema = z.object({
+    outcome: z.enum(["resolved", "dismissed"]),
+    action: z.enum(["none", "hide_resource", "remove_resource", "suspend_user"]).default("none"),
+    note: reasonText,
 });

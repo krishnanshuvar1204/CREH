@@ -1,10 +1,12 @@
 import { Worker } from "bullmq";
 import { env } from "../config/env";
 import { logger } from "../lib/logger";
+import { captureError } from "../lib/errorTracking";
 import { markEmailFailed, sendNotificationEmail } from "../services/notificationService";
+import { recomputeReputation } from "../services/reputationService";
 import { runDueSoon, runReminderSweep } from "../services/reminderService";
 import { createConnection } from "./connection";
-import { EMAIL_QUEUE, REMINDER_QUEUE, EmailJob, ReminderJob, registerSweep } from "./queues";
+import { EMAIL_QUEUE, REMINDER_QUEUE, REPUTATION_QUEUE, EmailJob, ReminderJob, ReputationJob, registerSweep } from "./queues";
 
 // Redis outages emit an error per reconnect attempt; log one line per 30 s instead of a stack each time.
 const workerError = (name: string) => {
@@ -30,7 +32,10 @@ export const startWorkers = async (): Promise<() => Promise<void>> => {
         const attempts = job?.opts.attempts ?? 1;
         const willRetry = !!job && job.attemptsMade < attempts;
         logger.warn({ jobId: job?.id, attempt: job?.attemptsMade, err: err.message, willRetry }, "Email job failed");
-        if (job && !willRetry) void markEmailFailed(job.data.notificationId).catch(() => undefined);
+        if (job && !willRetry) {
+            void markEmailFailed(job.data.notificationId).catch(() => undefined);
+            captureError(err, { path: `queue:${EMAIL_QUEUE}` });
+        }
     });
     emailWorker.on("error", workerError("email"));
 
@@ -42,8 +47,24 @@ export const startWorkers = async (): Promise<() => Promise<void>> => {
         },
         { connection: createConnection("worker"), concurrency: 1 }
     );
-    reminderWorker.on("failed", (job, err) => logger.error({ jobId: job?.id, err: err.message }, "Reminder job failed"));
+    reminderWorker.on("failed", (job, err) => {
+        logger.error({ jobId: job?.id, err: err.message }, "Reminder job failed");
+        captureError(err, { path: `queue:${REMINDER_QUEUE}` });
+    });
     reminderWorker.on("error", workerError("reminder"));
+
+    const reputationWorker = new Worker<ReputationJob>(
+        REPUTATION_QUEUE,
+        async (job) => {
+            await recomputeReputation(job.data.userId);
+        },
+        { connection: createConnection("worker"), concurrency: 2 }
+    );
+    reputationWorker.on("failed", (job, err) => {
+        logger.error({ jobId: job?.id, err: err.message }, "Reputation job failed");
+        captureError(err, { path: `queue:${REPUTATION_QUEUE}` });
+    });
+    reputationWorker.on("error", workerError("reputation"));
 
     await registerSweep();
     logger.info(
@@ -52,7 +73,7 @@ export const startWorkers = async (): Promise<() => Promise<void>> => {
     );
 
     return async () => {
-        await Promise.allSettled([emailWorker.close(), reminderWorker.close()]);
+        await Promise.allSettled([emailWorker.close(), reminderWorker.close(), reputationWorker.close()]);
     };
 };
 

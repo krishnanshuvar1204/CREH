@@ -1,34 +1,21 @@
 import { Request, Response } from "express";
-import { AppDataSource } from "../data-source";
-import { Review } from "../entity/Review";
-import { User } from "../entity/User";
-import { Request as RequestEntity } from "../entity/Request";
-import { assertReviewParties } from "../services/requestService";
+import * as reviewService from "../services/reviewService";
+import * as reputation from "../services/reputationService";
 
 export const addReview = async (req: Request, res: Response) => {
-    const { revieweeId, requestId, rating, comment } = req.valid!.body;
-    const reviewerId = req.user!.id;
-    await assertReviewParties(reviewerId, revieweeId, requestId);
-
-    const reviewRepo = AppDataSource.getRepository(Review);
-    const review = await reviewRepo.save(
-        reviewRepo.create({
-            reviewer: { id: reviewerId } as User,
-            reviewee: { id: revieweeId } as User,
-            request: { id: requestId } as RequestEntity,
-            rating,
-            comment,
-        })
-    );
-    // Reputation recompute lands in Phase 6.
-    res.status(201).json(review);
+    res.status(201).json(await reviewService.createReview(req.user!.id, req.valid!.body));
 };
 
 export const getUserReviews = async (req: Request, res: Response) => {
-    const reviews = await AppDataSource.getRepository(Review).find({
-        where: { reviewee: { id: req.valid!.params.userId } },
-        relations: ["reviewer"],
-        order: { created_at: "DESC" },
-    });
-    res.json(reviews);
+    const { userId, limit, offset } = { ...req.valid!.params, ...req.valid!.query } as { userId: number; limit?: number; offset?: number };
+    res.json(await reviewService.listReviewsFor(userId, limit, offset));
+};
+
+export const getUserReputation = async (req: Request, res: Response) => {
+    res.json(await reputation.getReputation(req.valid!.params.userId));
+};
+
+// Exchanges I finished but have not reviewed yet (drives the review prompt).
+export const getPendingReviews = async (req: Request, res: Response) => {
+    res.json(await reputation.pendingReviewsFor(req.user!.id));
 };

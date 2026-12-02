@@ -11,11 +11,11 @@ export interface AccessTokenPayload {
 }
 
 export const signAccessToken = (userId: number): string =>
-    jwt.sign({ userId }, env.JWT_SECRET, { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions["expiresIn"] });
+    jwt.sign({ userId }, env.JWT_SECRET, { algorithm: "HS256", expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions["expiresIn"] });
 
 export const verifyAccessToken = (token: string): AccessTokenPayload => {
     try {
-        const payload = jwt.verify(token, env.JWT_SECRET) as jwt.JwtPayload;
+        const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ["HS256"] }) as jwt.JwtPayload; // pinned (P8-02)
         if (typeof payload.userId !== "number") throw new Error("bad payload");
         return { userId: payload.userId };
     } catch {

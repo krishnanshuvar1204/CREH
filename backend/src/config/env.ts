@@ -53,6 +53,29 @@ export const env = {
     // Overdue loans: the owner is also reminded (escalation) from this many days overdue.
     OVERDUE_ESCALATION_DAYS: parseInt(process.env.OVERDUE_ESCALATION_DAYS || "3", 10),
     LOG_LEVEL: process.env.LOG_LEVEL || "info",
+    // ---- Phase 8: hardening ----
+    // Discovery result cache (Redis). 0 disables it.
+    DISCOVERY_CACHE_TTL_SECONDS: parseInt(process.env.DISCOVERY_CACHE_TTL_SECONDS || "60", 10),
+    // Number of reverse proxies in front of the API (for client IPs in rate limiting). 0 = direct.
+    TRUST_PROXY: parseInt(process.env.TRUST_PROXY || "0", 10),
+    // Per-client budgets (per 15 min). Writes = POST/PUT/PATCH/DELETE.
+    RATE_LIMIT_WRITES_PER_15MIN: parseInt(process.env.RATE_LIMIT_WRITES_PER_15MIN || "300", 10),
+    RATE_LIMIT_READS_PER_15MIN: parseInt(process.env.RATE_LIMIT_READS_PER_15MIN || "3000", 10),
+    // Error tracking: Sentry when set, otherwise errors are only logged.
+    SENTRY_DSN: process.env.SENTRY_DSN || "",
+    SENTRY_TRACES_SAMPLE_RATE: parseFloat(process.env.SENTRY_TRACES_SAMPLE_RATE || "0"),
+    RELEASE: process.env.RELEASE || "",
 };
 
 export const isProd = env.NODE_ENV === "production";
+
+// Secrets review (P8-02): refuse to boot production with weak or development-only settings.
+if (isProd) {
+    const problems: string[] = [];
+    if (env.JWT_SECRET.length < 32) problems.push("JWT_SECRET must be at least 32 characters");
+    if (env.ENABLE_DEV_ROUTES) problems.push("ENABLE_DEV_ROUTES must be false");
+    if (!env.RATE_LIMIT_ENABLED) problems.push("RATE_LIMIT_ENABLED must be true");
+    if (env.CORS_ORIGIN.some((o) => o === "*" || o.startsWith("http://localhost"))) problems.push("CORS_ORIGIN must list the real site origin(s)");
+    if (env.EMAIL_PROVIDER === "console") problems.push("EMAIL_PROVIDER=console prints codes to the log; use resend");
+    if (problems.length) throw new Error(`Unsafe production configuration:\n - ${problems.join("\n - ")}`);
+}

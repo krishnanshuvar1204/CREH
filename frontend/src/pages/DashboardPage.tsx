@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CalendarDays,
   MapPin,
@@ -30,6 +31,10 @@ import DemoBadge from "../components/DemoBadge";
 import { isAdmin as hasAdminRole, useAuthStore } from "../stores/authStore";
 import { Link, useNavigate } from "react-router-dom";
 import ChatModal from "../components/ChatModal";
+import ReviewModal from "../components/ReviewModal";
+import { BadgeChip, ReputationLine } from "../components/ReputationBadges";
+import { mockPendingReviews, mockReputation } from "../mocks/trust";
+import type { PendingReview, Reputation } from "../types";
 import ResourceFormModal from "../components/ResourceFormModal";
 import { categoryLabel, imageSrc, radiusLabel } from "../lib/resourceMeta";
 
@@ -113,6 +118,23 @@ export default function DashboardPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Trust (P6-05): my reputation and the exchanges I still owe a review for.
+  const qc = useQueryClient();
+  const [reviewing, setReviewing] = useState<PendingReview | null>(null);
+  const repQuery = useQuery({
+    queryKey: ["reputation", userId],
+    queryFn: () => withMockFallback<Reputation>(async () => (await api.get(`/users/${userId}/reputation`)).data, () => mockReputation(userId!)),
+    enabled: !!userId,
+    retry: false,
+  });
+  const pendingQuery = useQuery({
+    queryKey: ["pending-reviews", userId],
+    queryFn: () => withMockFallback<PendingReview[]>(async () => (await api.get("/users/me/pending-reviews")).data, mockPendingReviews),
+    enabled: !!userId,
+    retry: false,
+  });
+  const pendingByRequest = new Map((pendingQuery.data?.data ?? []).map((p) => [p.request_id, p]));
 
   useEffect(() => {
     if (!toast) return;
@@ -283,6 +305,11 @@ export default function DashboardPage() {
         )}
 
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-ink/5 pt-4">
+          {pendingByRequest.has(req.id) && (
+            <button onClick={() => setReviewing(pendingByRequest.get(req.id)!)} className={btnPrimary}>
+              <Star className="size-4" /> Leave a review
+            </button>
+          )}
           {chatOk && (
             <button onClick={() => setActiveChat(req)} className={btnGhost}>
               <MessageCircle className="size-4" /> Chat
@@ -376,8 +403,16 @@ export default function DashboardPage() {
             <div>
               <h1 className="text-3xl font-extrabold tracking-[-0.03em] sm:text-4xl">Hi, {user.name}</h1>
               <p className="mt-1 flex items-center gap-1.5 font-medium text-slate-600">
-                <Star className="size-4 fill-amber-500 text-amber-500" /> 5.0 neighbor rating
+                {repQuery.data ? <ReputationLine rep={repQuery.data.data} /> : <Star className="size-4 text-slate-300" />}
+                <Link to={`/users/${user.id}`} className="ml-2 text-sm font-semibold text-emerald-700 underline underline-offset-2">
+                  Public profile
+                </Link>
               </p>
+              {!!repQuery.data?.data.badges.length && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {repQuery.data.data.badges.map((b) => <BadgeChip key={b.key} badge={b} />)}
+                </div>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -575,6 +610,21 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {reviewing && (
+        <ReviewModal
+          requestId={reviewing.request_id}
+          reviewee={reviewing.reviewee}
+          resourceTitle={reviewing.resource_title}
+          onClose={() => setReviewing(null)}
+          onDone={() => {
+            setReviewing(null);
+            setToast({ text: "Thanks! Your review was posted.", tone: "ok" });
+            qc.invalidateQueries({ queryKey: ["pending-reviews"] });
+            qc.invalidateQueries({ queryKey: ["reputation"] });
+          }}
+        />
       )}
 
       {/* Chat Modal */}

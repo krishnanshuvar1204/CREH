@@ -4,6 +4,9 @@ import { env } from "./config/env";
 import { logger } from "./lib/logger";
 import { startFallbackTimer, startWorkers } from "./queue/worker";
 import { closeQueues } from "./queue/queues";
+import { initErrorTracking } from "./lib/errorTracking";
+
+initErrorTracking("worker");
 
 // Standalone worker process: `npm run worker`. Run it next to the API (set EMBED_WORKER=false on the API).
 async function main() {

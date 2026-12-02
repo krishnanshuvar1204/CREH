@@ -13,6 +13,7 @@ import { User } from "../entity/User";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors";
 import { withObfuscatedLocation } from "../lib/geo";
 import { imageStorage } from "./imageStorage";
+import { invalidateDiscovery } from "./discoveryCache";
 
 const resources = () => AppDataSource.getRepository(Resource);
 
@@ -41,7 +42,9 @@ export const createResource = async (ownerId: number, input: CreateResourceInput
         owner: { id: ownerId } as User,
         location: point(location),
     });
-    return resources().save(entity);
+    const saved = await resources().save(entity);
+    await invalidateDiscovery("resource.create");
+    return saved;
 };
 
 export const listByOwner = (ownerId: number) =>
@@ -59,8 +62,10 @@ const loadPublic = async (id: number) => {
 export const getById = loadPublic;
 
 // Public read: everyone except the owner gets an obfuscated pin (P3-03).
-export const getForViewer = async (id: number, viewerId?: number) => {
+export const getForViewer = async (id: number, viewerId?: number, isAdmin = false) => {
     const resource = await loadPublic(id);
+    // Hidden by a moderator: only the owner and admins can still open it.
+    if (resource.hidden_at && !isAdmin && resource.owner?.id !== viewerId) throw notFound("Resource not found");
     return viewerId !== undefined && resource.owner?.id === viewerId ? resource : withObfuscatedLocation(resource);
 };
 
@@ -72,6 +77,11 @@ const loadOwned = async (userId: number, id: number): Promise<Resource> => {
     return resource;
 };
 
+// Edits are blocked while a moderator has the item hidden (deleting it stays allowed).
+const assertNotHidden = (resource: Resource) => {
+    if (resource.hidden_at) throw forbidden("This item was hidden by a moderator and cannot be changed");
+};
+
 export interface UpdateResourceInput extends Partial<Omit<CreateResourceInput, "location" | "lending_duration_days">> {
     location?: { lat: number; lng: number };
     lending_duration_days?: number | null;
@@ -80,6 +90,7 @@ export interface UpdateResourceInput extends Partial<Omit<CreateResourceInput, "
 
 export const updateResource = async (userId: number, id: number, input: UpdateResourceInput) => {
     const resource = await loadOwned(userId, id);
+    assertNotHidden(resource);
     const { location, availability, ...rest } = input;
 
     if (availability !== undefined && availability !== resource.availability) {
@@ -94,10 +105,11 @@ export const updateResource = async (userId: number, id: number, input: UpdateRe
     if (location) resource.location = point(location);
 
     await resources().save(resource);
+    await invalidateDiscovery("resource.update");
     return getById(id);
 };
 
-const OPEN_EXCHANGE: RequestStatus[] = [
+export const OPEN_EXCHANGE: RequestStatus[] = [
     RequestStatus.APPROVED,
     RequestStatus.ACTIVE,
     RequestStatus.OVERDUE,
@@ -117,12 +129,14 @@ export const deleteResource = async (userId: number, id: number) => {
         await em.update(Request, { resource: { id }, status: RequestStatus.PENDING }, { status: RequestStatus.REJECTED });
         await em.softDelete(Resource, { id: resource.id });
     });
+    await invalidateDiscovery("resource.delete");
     return { message: "Item deleted" };
 };
 
 // ---- Images ----
 export const signImageUpload = async (userId: number, id: number) => {
     const resource = await loadOwned(userId, id);
+    assertNotHidden(resource);
     if (resource.image_urls.length >= MAX_RESOURCE_IMAGES) {
         throw badRequest(`An item can have at most ${MAX_RESOURCE_IMAGES} photos`);
     }
@@ -131,6 +145,7 @@ export const signImageUpload = async (userId: number, id: number) => {
 
 export const addImage = async (userId: number, id: number, input: { imageBase64?: string; url?: string }) => {
     const resource = await loadOwned(userId, id);
+    assertNotHidden(resource);
     if (resource.image_urls.length >= MAX_RESOURCE_IMAGES) {
         throw badRequest(`An item can have at most ${MAX_RESOURCE_IMAGES} photos`);
     }
@@ -143,6 +158,7 @@ export const addImage = async (userId: number, id: number, input: { imageBase64?
     }
     resource.image_urls = [...resource.image_urls, url];
     await resources().save(resource);
+    await invalidateDiscovery("resource.image_add");
     return getById(id);
 };
 
@@ -151,6 +167,7 @@ export const removeImage = async (userId: number, id: number, url: string) => {
     if (!resource.image_urls.includes(url)) throw notFound("Image not found on this item");
     resource.image_urls = resource.image_urls.filter((u) => u !== url);
     await resources().save(resource);
+    await invalidateDiscovery("resource.image_remove");
     await imageStorage.remove(url);
     return getById(id);
 };

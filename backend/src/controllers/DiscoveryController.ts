@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
-import * as discoveryService from "../services/discoveryService";
+import { searchNearbyCached } from "../services/discoveryCache";
 
 export const getNearby = async (req: Request, res: Response) => {
-    res.json(await discoveryService.searchNearby(req.valid!.query));
+    const { result, cache } = await searchNearbyCached(req.valid!.query);
+    res.setHeader("X-Cache", cache);
+    res.json(result);
 };

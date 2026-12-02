@@ -6,7 +6,7 @@ export const getResourceOptions = (_req: Request, res: Response) => {
 };
 
 export const getResource = async (req: Request, res: Response) => {
-    res.json(await resourceService.getForViewer(req.valid!.params.resourceId, req.user?.id));
+    res.json(await resourceService.getForViewer(req.valid!.params.resourceId, req.user?.id, req.user?.role === "admin"));
 };
 
 export const createResource = async (req: Request, res: Response) => {

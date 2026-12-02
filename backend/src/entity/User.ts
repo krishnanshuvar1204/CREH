@@ -54,7 +54,8 @@ export class User {
     @Column({ type: "timestamp", nullable: true })
     community_verification_submitted_at: Date | null;
 
-    @Column("decimal", { precision: 3, scale: 2, default: 5.0 })
+    // Derived by services/reputationService.ts (never edited directly). 4.00 = the neutral starting score.
+    @Column("decimal", { precision: 3, scale: 2, default: 4.0 })
     reputation_score: number;
 
     @Column({
