@@ -26,7 +26,7 @@ Required or strongly recommended:
 | `REDIS_URL` | e.g. `redis://redis:6379` |
 | `CORS_ORIGIN` | Exact site origin(s), comma separated |
 | `APP_URL` | Link in emails (defaults to the first CORS origin) |
-| `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM` | Verified sender domain |
+| `EMAIL_PROVIDER=gmail`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `EMAIL_FROM` | Gmail SMTP credentials (or another SMTP-backed provider) |
 | `TRUST_PROXY` | Number of proxies in front (1 behind a single load balancer). Wrong values break per-IP rate limits. |
 | `SENTRY_DSN`, `RELEASE` | Optional error tracking |
 | `CLOUDINARY_*` | Optional; without it photos go to local `backend/uploads/` (needs a persistent volume, and only works with one API instance) |

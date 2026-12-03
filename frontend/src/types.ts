@@ -286,3 +286,12 @@ export interface AuditEntry {
   created_at: string;
   admin: { id: number; name: string };
 }
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, any>) => {
+      open: () => void;
+      on: (event: string, cb: (response: any) => void) => void;
+    };
+  }
+}

@@ -45,6 +45,7 @@ import {
     resolveDispute,
     returnResource,
 } from "../controllers/RequestController";
+import { createOrder, verifyPayment } from "../controllers/PaymentController";
 import * as adminCtl from "../controllers/AdminController";
 import { getNearby } from "../controllers/DiscoveryController";
 import { addReview, getPendingReviews, getUserReputation, getUserReviews } from "../controllers/ReviewController";
@@ -127,6 +128,8 @@ router.post("/requests/:requestId/reject", requireAuth, requestIdParams, rejectR
 router.post("/requests/:requestId/cancel", requireAuth, requestIdParams, cancelRequest);
 router.post("/requests/:requestId/pickup", requireAuth, requestIdParams, pickupRequest);
 router.post("/requests/:requestId/pay", requireAuth, requestIdParams, processPayment);
+router.post("/create-order", requireAuth, validate(schemas.createOrderSchema), createOrder);
+router.post("/verify-payment", requireAuth, validate(schemas.verifyPaymentSchema), verifyPayment);
 router.post("/requests/:requestId/return", requireAuth, requestIdParams, returnResource);
 router.post(
     "/requests/:requestId/review-return",

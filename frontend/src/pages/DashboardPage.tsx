@@ -176,7 +176,65 @@ export default function DashboardPage() {
   const handleCancel = (id: number) => act(id, "cancel", "Request cancelled.");
   const handlePickup = (id: number, donation: boolean) =>
     act(id, "pickup", donation ? "Handed over. This gift is complete." : "Handover confirmed. The loan is now active.");
-  const handlePay = (id: number) => act(id, "pay", "Deposit paid. Your escrow is secured.");
+  const handlePay = async (req: any) => {
+    const key = import.meta.env.VITE_RAZORPAY_KEY_ID;
+    if (!key) {
+      setToast({ text: "Razorpay key is not configured.", tone: "err" });
+      return;
+    }
+    if (!window.Razorpay) {
+      setToast({ text: "Razorpay checkout failed to load. Please refresh the page.", tone: "err" });
+      return;
+    }
+
+    setBusyId(req.id);
+    try {
+      const amountPaise = Math.round(Number(req.security_deposit_amount) * 100);
+      const { data: order } = await api.post("/create-order", {
+        amount: amountPaise,
+        currency: "INR",
+        receipt: `req_${req.id}`,
+        requestId: req.id,
+      });
+
+      const rzp = new window.Razorpay({
+        key,
+        amount: order.amount,
+        currency: order.currency,
+        order_id: order.order_id,
+        name: "CREH",
+        description: `Security deposit for ${req.resource?.title ?? "item"}`,
+        prefill: { name: user.name, email: user.email },
+        handler: async (response: { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string }) => {
+          try {
+            await api.post("/verify-payment", { ...response, requestId: req.id });
+            await load();
+            setToast({ text: "Deposit paid. Your escrow is secured.", tone: "ok" });
+          } catch (err) {
+            setToast({ text: apiError(err, "Payment verification failed."), tone: "err" });
+          } finally {
+            setBusyId(null);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setBusyId(null);
+            setToast({ text: "Payment cancelled.", tone: "err" });
+          },
+        },
+      });
+
+      rzp.on("payment.failed", (resp: any) => {
+        setBusyId(null);
+        setToast({ text: resp?.error?.description || "Payment failed. Please try again.", tone: "err" });
+      });
+
+      rzp.open();
+    } catch (e) {
+      setBusyId(null);
+      setToast({ text: apiError(e, "Couldn’t start checkout. Please try again."), tone: "err" });
+    }
+  };
   const handleReturn = (id: number) => act(id, "return", "Marked as returned. The owner will review it.");
   const handleConfirmOk = (id: number) => act(id, "review-return", "Return confirmed. Deposit released.", { isOk: true, reason: "" });
 
@@ -321,7 +379,7 @@ export default function DashboardPage() {
             </button>
           )}
           {role === "borrower" && req.status === "APPROVED" && hasDeposit && !req.deposit_paid && (
-            <button disabled={busy} onClick={() => handlePay(req.id)} className={btnPrimary}>
+            <button disabled={busy} onClick={() => handlePay(req)} className={btnPrimary}>
               {busy ? <Loader2 className="size-4 animate-spin" /> : <CreditCard className="size-4" />}
               Pay deposit (${Number(req.security_deposit_amount)})
             </button>

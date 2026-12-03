@@ -156,6 +156,25 @@ export const resolveDisputeSchema = z.object({
     adminNotes: z.string().trim().max(2000).optional(),
 });
 
+// ---- Payments (Razorpay) ----
+export const createOrderSchema = z
+    .object({
+        amount: z.coerce.number().int().min(100, "Amount must be at least 100 paise").optional(),
+        currency: z.string().trim().min(3).max(3).default("INR"),
+        receipt: z.string().trim().max(40).optional(),
+        requestId: id.optional(),
+    })
+    .refine((v) => v.amount !== undefined || v.requestId !== undefined, {
+        message: "Provide either amount (in paise) or requestId",
+    });
+
+export const verifyPaymentSchema = z.object({
+    razorpay_order_id: z.string().trim().min(1, "razorpay_order_id is required"),
+    razorpay_payment_id: z.string().trim().min(1, "razorpay_payment_id is required"),
+    razorpay_signature: z.string().trim().min(1, "razorpay_signature is required"),
+    requestId: id.optional(),
+});
+
 // ---- Reviews ----
 export const createReviewSchema = z.object({
     revieweeId: id,

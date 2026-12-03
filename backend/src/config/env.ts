@@ -19,10 +19,11 @@ export const env = {
     REFRESH_TOKEN_TTL_DAYS: parseInt(process.env.REFRESH_TOKEN_TTL_DAYS || "30", 10),
     // Email verification codes.
     VERIFICATION_CODE_TTL_MIN: parseInt(process.env.VERIFICATION_CODE_TTL_MIN || "15", 10),
-    // Adapters (SPEC D-004): "console" logs emails, "resend" sends them. Geocoding needs a Mapbox token.
+    // Adapters (SPEC D-004): "console" logs emails, "gmail" sends them via Gmail SMTP. Geocoding needs a Mapbox token.
     EMAIL_PROVIDER: process.env.EMAIL_PROVIDER || "console",
-    EMAIL_FROM: process.env.EMAIL_FROM || "CREH <onboarding@resend.dev>",
-    RESEND_API_KEY: process.env.RESEND_API_KEY || "",
+    GMAIL_USER: process.env.GMAIL_USER || "",
+    GMAIL_APP_PASSWORD: process.env.GMAIL_APP_PASSWORD || "",
+    EMAIL_FROM: process.env.EMAIL_FROM || (process.env.GMAIL_USER ? `CREH <${process.env.GMAIL_USER}>` : "CREH <noreply@localhost>"),
     MAPBOX_ACCESS_TOKEN: process.env.MAPBOX_ACCESS_TOKEN || "",
     // Image storage adapter: Cloudinary signed uploads when all three are set, otherwise local disk (dev).
     CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME || "",
@@ -65,6 +66,8 @@ export const env = {
     SENTRY_DSN: process.env.SENTRY_DSN || "",
     SENTRY_TRACES_SAMPLE_RATE: parseFloat(process.env.SENTRY_TRACES_SAMPLE_RATE || "0"),
     RELEASE: process.env.RELEASE || "",
+    RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID || "",
+    RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET || "",
 };
 
 export const isProd = env.NODE_ENV === "production";
@@ -76,6 +79,6 @@ if (isProd) {
     if (env.ENABLE_DEV_ROUTES) problems.push("ENABLE_DEV_ROUTES must be false");
     if (!env.RATE_LIMIT_ENABLED) problems.push("RATE_LIMIT_ENABLED must be true");
     if (env.CORS_ORIGIN.some((o) => o === "*" || o.startsWith("http://localhost"))) problems.push("CORS_ORIGIN must list the real site origin(s)");
-    if (env.EMAIL_PROVIDER === "console") problems.push("EMAIL_PROVIDER=console prints codes to the log; use resend");
+    if (env.EMAIL_PROVIDER === "console") problems.push("EMAIL_PROVIDER=console prints codes to the log; use gmail");
     if (problems.length) throw new Error(`Unsafe production configuration:\n - ${problems.join("\n - ")}`);
 }

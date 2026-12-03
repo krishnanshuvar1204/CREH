@@ -230,13 +230,18 @@ export const cancelRequest = async (userId: number, requestId: number) => {
     return r;
 };
 
-// Requester pays the optional (mock) deposit once approved.
-export const payDeposit = async (userId: number, requestId: number) => {
+export const assertPayableDeposit = async (userId: number, requestId: number) => {
     const r = await loadRequest(requestId);
     if (!isRequester(r, userId)) throw forbidden("Only the requester can pay the deposit");
     if (r.status !== RequestStatus.APPROVED) throw conflict(`Request is ${r.status}; the deposit is paid once it is APPROVED`);
     if (!Number(r.security_deposit_amount)) throw badRequest("This request has no deposit");
     if (r.deposit_paid) throw conflict("Deposit already paid");
+    return r;
+};
+
+// Requester pays the optional deposit once approved.
+export const payDeposit = async (userId: number, requestId: number) => {
+    const r = await assertPayableDeposit(userId, requestId);
     r.deposit_paid = true;
     const saved = await requests().save(r);
     await notifyOwner(r, N.DEPOSIT_PAID, `Deposit paid: ${titleOf(r)}`, `${r.requester.name} paid the deposit for "${titleOf(r)}". You can confirm the pickup when you hand it over.`);

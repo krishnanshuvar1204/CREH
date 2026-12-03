@@ -1,3 +1,4 @@
+import nodemailer from "nodemailer";
 import { env } from "../config/env";
 import { logger } from "../lib/logger";
 
@@ -21,21 +22,31 @@ export class ConsoleEmailProvider implements EmailProvider {
     }
 }
 
-export class ResendEmailProvider implements EmailProvider {
+export class GmailSmtpEmailProvider implements EmailProvider {
+    private transporter = nodemailer.createTransport({
+        service: "gmail",
+        auth: {
+            user: env.GMAIL_USER,
+            pass: env.GMAIL_APP_PASSWORD.replace(/\s+/g, ""),
+        },
+    });
+
     async send(m: EmailMessage) {
-        const res = await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ from: env.EMAIL_FROM, to: [m.to], subject: m.subject, text: m.text }),
+        await this.transporter.sendMail({
+            from: env.EMAIL_FROM,
+            to: m.to,
+            subject: m.subject,
+            text: m.text,
         });
-        if (!res.ok) throw new Error(`Resend responded ${res.status}: ${await res.text()}`);
     }
 }
 
 const build = (): EmailProvider => {
-    if (env.EMAIL_PROVIDER === "resend") {
-        if (!env.RESEND_API_KEY) throw new Error("EMAIL_PROVIDER=resend requires RESEND_API_KEY");
-        return new ResendEmailProvider();
+    if (env.EMAIL_PROVIDER === "gmail") {
+        if (!env.GMAIL_USER || !env.GMAIL_APP_PASSWORD) {
+            throw new Error("EMAIL_PROVIDER=gmail requires GMAIL_USER and GMAIL_APP_PASSWORD");
+        }
+        return new GmailSmtpEmailProvider();
     }
     return new ConsoleEmailProvider();
 };
