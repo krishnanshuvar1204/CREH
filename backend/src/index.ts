@@ -44,7 +44,7 @@ app.use(
 app.use(cors({ origin: env.CORS_ORIGIN, maxAge: 600 }));
 // Body size (P8-02): only the routes that accept base64 images (avatar, listing photos, chat) get the large
 // limit; everything else is capped at 100 kB.
-const IMAGE_BODY_ROUTES = [/^\/api\/users\/me$/, /^\/api\/resources\/\d+\/images$/, /^\/api\/requests\/\d+\/messages$/];
+const IMAGE_BODY_ROUTES = [/^\/api\/users\/me\/?$/, /^\/api\/resources\/\d+\/images\/?$/, /^\/api\/requests\/\d+\/messages\/?$/];
 const largeJson = express.json({ limit: "12mb" });
 const smallJson = express.json({ limit: "100kb" });
 app.use((req, res, next) => (IMAGE_BODY_ROUTES.some((r) => r.test(req.path)) ? largeJson : smallJson)(req, res, next));

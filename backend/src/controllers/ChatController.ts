@@ -3,7 +3,7 @@ import { AppDataSource } from "../data-source";
 import { Message } from "../entity/Message";
 import { User } from "../entity/User";
 import { assertChatAccess } from "../services/requestService";
-import { localImageStorage } from "../services/imageStorage";
+import { imageStorage } from "../services/imageStorage";
 
 // The sender is shown by public profile only (P8-02: chat used to leak the counterparty's email and phone).
 const publicMessage = (m: Message) => ({
@@ -31,7 +31,7 @@ export const sendMessage = async (req: Request, res: Response) => {
     const { text, imageBase64 } = req.valid!.body;
     const request = await assertChatAccess(req.user!, requestId);
 
-    const image_url = imageBase64 ? await localImageStorage.saveBase64(imageBase64) : undefined;
+    const image_url = imageBase64 ? await imageStorage.saveBase64(imageBase64) : undefined;
     const msgRepo = AppDataSource.getRepository(Message);
     const msg = await msgRepo.save(
         msgRepo.create({ request, sender: { id: req.user!.id } as User, text: text ?? undefined, image_url })

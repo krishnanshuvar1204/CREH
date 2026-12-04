@@ -7,7 +7,10 @@ import { badRequest } from "../lib/errors";
 const UPLOAD_DIR = path.join(__dirname, "../../uploads");
 const ALLOWED: Record<string, string> = {
     "image/png": "png",
+    "image/x-png": "png",
     "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/pjpeg": "jpg",
     "image/webp": "webp",
     "image/gif": "gif",
 };
@@ -35,11 +38,12 @@ export interface ImageStorage {
 
 export const localImageStorage: ImageStorage = {
     async saveBase64(dataUrl: string) {
-        const match = dataUrl.match(/^data:([A-Za-z0-9.+\/-]+);base64,(.+)$/);
+        const match = dataUrl.match(/^data:([A-Za-z0-9.+\/-]+)(?:;[^;,]+)*;base64,([\s\S]+)$/);
         if (!match) throw badRequest("Invalid image data");
-        const ext = ALLOWED[match[1]];
+        const ext = ALLOWED[match[1].toLowerCase()];
         if (!ext) throw badRequest("Unsupported image type (use PNG, JPEG, WebP or GIF)");
-        const buffer = Buffer.from(match[2], "base64");
+        const buffer = Buffer.from(match[2].replace(/\s+/g, ""), "base64");
+        if (buffer.length === 0) throw badRequest("Invalid image data");
         if (buffer.length > MAX_BYTES) throw badRequest("Image too large (max 8 MB)");
 
         await fs.promises.mkdir(UPLOAD_DIR, { recursive: true });
@@ -50,7 +54,7 @@ export const localImageStorage: ImageStorage = {
     signUpload() {
         return { provider: "local" };
     },
-    owns: (url) => /^\/uploads\/[A-Za-z0-9-]+\.(png|jpg|webp|gif)$/.test(url),
+    owns: (url) => /^\/uploads\/[A-Za-z0-9-]+\.(png|jpe?g|webp|gif)$/.test(url),
     async remove(url) {
         if (!this.owns(url)) return;
         await fs.promises.unlink(path.join(UPLOAD_DIR, path.basename(url))).catch(() => undefined);

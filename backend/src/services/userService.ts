@@ -2,7 +2,7 @@ import { geocoder } from "../adapters/geocoder";
 import { AppDataSource } from "../data-source";
 import { User, VerificationStatus } from "../entity/User";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors";
-import { localImageStorage } from "./imageStorage";
+import { imageStorage } from "./imageStorage";
 import { invalidateDiscovery } from "./discoveryCache";
 
 const users = () => AppDataSource.getRepository(User);
@@ -50,7 +50,7 @@ export const updateMe = async (userId: number, input: UpdateProfileInput) => {
     const { avatarBase64, removeAvatar, ...fields } = input;
     const patch: Partial<User> = {};
     for (const [k, v] of Object.entries(fields)) if (v !== undefined) (patch as any)[k] = v;
-    if (avatarBase64) patch.avatar_url = await localImageStorage.saveBase64(avatarBase64);
+    if (avatarBase64) patch.avatar_url = await imageStorage.saveBase64(avatarBase64);
     else if (removeAvatar) patch.avatar_url = null;
 
     if (Object.keys(patch).length) await users().update({ id: userId }, patch);

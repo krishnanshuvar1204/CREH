@@ -5,6 +5,7 @@ import "mapbox-gl/dist/mapbox-gl.css";
 import { AlertTriangle, Crosshair, ImagePlus, Loader2, MapPin, X } from "lucide-react";
 import { api, apiError } from "../lib/api";
 import { CATEGORIES, MAX_IMAGES, RADII_M, imageSrc, radiusLabel } from "../lib/resourceMeta";
+import { fileToUploadDataUrl } from "../lib/imageUpload";
 import type { Resource, ResourceCategory, ResourceType } from "../types";
 
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
@@ -17,15 +18,7 @@ interface PendingImage {
   preview: string;
 }
 
-const readAsDataUrl = (file: File) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-
-// Uploads one photo: signed direct-to-CDN when the server offers it, otherwise base64 via the API.
+// Uploads one photo: signed direct-to-CDN when the server offers it, otherwise compressed base64 via the API.
 async function uploadImage(resourceId: number, file: File) {
   const { data: ticket } = await api.post(`/resources/${resourceId}/images/sign`);
   if (ticket.provider === "cloudinary") {
@@ -35,7 +28,8 @@ async function uploadImage(resourceId: number, file: File) {
     const { data } = await axios.post(ticket.uploadUrl, form); // straight to the CDN, no auth header
     await api.post(`/resources/${resourceId}/images`, { url: data.secure_url });
   } else {
-    await api.post(`/resources/${resourceId}/images`, { imageBase64: await readAsDataUrl(file) });
+    const imageBase64 = await fileToUploadDataUrl(file);
+    await api.post(`/resources/${resourceId}/images`, { imageBase64 });
   }
 }
 
@@ -122,12 +116,23 @@ export default function ResourceFormModal({ resource, onClose, onSaved }: Props)
       }
 
       let failed = 0;
-      for (const url of removed) await api.delete(`/resources/${id}/images`, { data: { url } }).catch(() => failed++);
-      for (const img of pending) await uploadImage(id, img.file).catch(() => failed++);
+      let firstError = "";
+      const recordFail = (err: unknown) => {
+        failed++;
+        if (!firstError) {
+          firstError = err instanceof Error && !("response" in err) ? err.message : apiError(err, "");
+        }
+      };
+      for (const url of removed) await api.delete(`/resources/${id}/images`, { data: { url } }).catch(recordFail);
+      for (const img of pending) await uploadImage(id, img.file).catch(recordFail);
 
       pending.forEach((p) => URL.revokeObjectURL(p.preview));
-      if (failed > 0) onSaved(`Saved, but ${failed} photo change${failed === 1 ? "" : "s"} failed. Edit the item to retry.`, false);
-      else onSaved(editing ? "Your changes are saved." : "Your item is live for the community.");
+      if (failed > 0) {
+        const detail = firstError ? ` (${firstError})` : "";
+        onSaved(`Saved, but ${failed} photo change${failed === 1 ? "" : "s"} failed${detail}. Edit the item to retry.`, false);
+      } else {
+        onSaved(editing ? "Your changes are saved." : "Your item is live for the community.");
+      }
     } catch (err) {
       setError(apiError(err, "We couldn’t save your item. Please try again."));
     } finally {
@@ -286,7 +291,7 @@ export default function ResourceFormModal({ resource, onClose, onSaved }: Props)
                 </button>
               )}
             </div>
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple onChange={addFiles} className="sr-only" />
+            <input ref={fileRef} type="file" accept="image/*" multiple onChange={addFiles} className="sr-only" />
           </div>
 
           {error && (

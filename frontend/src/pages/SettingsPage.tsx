@@ -4,6 +4,8 @@ import Map, { Marker, NavigationControl, type MapMouseEvent } from "react-map-gl
 import "mapbox-gl/dist/mapbox-gl.css";
 import { AlertTriangle, Camera, CheckCircle2, Crosshair, Loader2, MapPin, Search, ShieldCheck } from "lucide-react";
 import { api, apiError } from "../lib/api";
+import { fileToUploadDataUrl } from "../lib/imageUpload";
+import { imageSrc } from "../lib/resourceMeta";
 import { useAuthStore } from "../stores/authStore";
 import { withMockFallback } from "../mocks/withMockFallback";
 import { mockProfile } from "../mocks/profile";
@@ -15,14 +17,6 @@ const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
 const inputCls =
   "w-full rounded-xl bg-white px-4 py-3 text-[15px] ring-1 ring-ink/15 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600";
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
-
-const toDataUrl = (file: File) =>
-  new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result as string);
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(file);
-  });
 
 type Toast = { text: string; tone: "ok" | "err" } | null;
 
@@ -100,12 +94,15 @@ export default function SettingsPage() {
   }
 
   const unverified = profile.verification_status === "unverified";
-  const avatarSrc = avatarData ?? (profile.avatar_url ? `${(import.meta.env.VITE_API_URL as string).replace(/\/api\/?$/, "")}${profile.avatar_url}` : null);
+  const avatarSrc = avatarData ?? imageSrc(profile.avatar_url) ?? null;
 
   const pickAvatar = async (file?: File) => {
     if (!file) return;
-    if (file.size > MAX_AVATAR_BYTES) return setToast({ text: "Image too large (max 5 MB).", tone: "err" });
-    setAvatarData(await toDataUrl(file));
+    try {
+      setAvatarData(await fileToUploadDataUrl(file, { maxDimension: 600, maxBytes: MAX_AVATAR_BYTES }));
+    } catch (err) {
+      setToast({ text: err instanceof Error ? err.message : "Couldn’t load that image.", tone: "err" });
+    }
   };
 
   const saveProfile = async (e: React.FormEvent) => {
@@ -220,7 +217,16 @@ export default function SettingsPage() {
             {avatarSrc ? <img src={avatarSrc} alt="" className="size-full object-cover" /> : profile.name.charAt(0).toUpperCase()}
           </div>
           <div className="flex flex-wrap gap-2">
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => pickAvatar(e.target.files?.[0])} />
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(e) => {
+                pickAvatar(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
             <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-2 rounded-full bg-ink/5 px-4 py-2 text-sm font-bold hover:bg-ink/10">
               <Camera className="size-4" /> {avatarSrc ? "Change photo" : "Add photo"}
             </button>

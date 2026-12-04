@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { api, apiError } from "../lib/api";
+import { fileToUploadDataUrl } from "../lib/imageUpload";
+import { imageSrc } from "../lib/resourceMeta";
 import { X, Send, ImagePlus, MessageCircle, ShieldCheck, AlertTriangle } from "lucide-react";
 
 export default function ChatModal({ request, currentUser, onClose }: any) {
@@ -59,12 +61,15 @@ export default function ChatModal({ request, currentUser, onClose }: any) {
     }
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => setImageBase64(reader.result as string);
-      reader.readAsDataURL(file);
+    e.target.value = "";
+    if (!file) return;
+    setError("");
+    try {
+      setImageBase64(await fileToUploadDataUrl(file));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t attach that image.");
     }
   };
 
@@ -137,7 +142,7 @@ export default function ChatModal({ request, currentUser, onClose }: any) {
                 >
                   {msg.image_url && (
                     <img
-                      src={`http://localhost:5000${msg.image_url}`}
+                      src={imageSrc(msg.image_url)}
                       alt="Attached"
                       className={`max-h-48 rounded-xl object-cover ${msg.text ? "mb-2" : ""}`}
                     />
