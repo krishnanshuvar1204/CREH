@@ -6,6 +6,7 @@ const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOStri
 export const mockReputation = (userId: number): Reputation => ({
   user_id: userId,
   name: "Sample Neighbour",
+  avatar_url: null,
   score: 4.62,
   review_count: 6,
   average_rating: 4.83,

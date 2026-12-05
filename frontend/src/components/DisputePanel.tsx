@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Check, Handshake, Loader2, X } from "lucide-react";
+import { AlertTriangle, Check, Handshake, Loader2, Scale, X } from "lucide-react";
 import { api, apiError } from "../lib/api";
 import { inr } from "../lib/money";
 import { imageSrc } from "../lib/resourceMeta";
@@ -187,6 +187,20 @@ export default function DisputePanel({ requestId, onClose, onChanged }: Props) {
                   </p>
                   {d.admin_notes && <p className="mt-2 text-sm text-slate-600">Note: {d.admin_notes}</p>}
                 </section>
+              ) : d.escalated_at ? (
+                <section className="rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-200">
+                  <h3 className="flex items-center gap-2 font-bold text-amber-950">
+                    <Scale className="size-4 text-amber-700" /> Raised to admin
+                  </h3>
+                  <p className="mt-1 text-sm text-amber-900">
+                    Both sides countered without reaching an agreement. An admin will review both sides and decide the split.
+                  </p>
+                  {d.proposed_owner_percent !== null && (
+                    <p className="mt-2 text-xs text-amber-800">
+                      Last proposal on record: owner {d.proposed_owner_percent}% ({splitText(d.proposed_owner_percent, deposit)}).
+                    </p>
+                  )}
+                </section>
               ) : (
                 <section className="rounded-2xl bg-white p-4 ring-1 ring-ink/10">
                   <h3 className="flex items-center gap-2 font-bold">
@@ -218,14 +232,30 @@ export default function DisputePanel({ requestId, onClose, onChanged }: Props) {
                       className="mt-2 w-full accent-emerald-600"
                     />
                   </label>
-                  <button
-                    disabled={busy}
-                    onClick={() => run(() => api.post(`/disputes/${d.id}/settlement`, { ownerPercent: percent }), "Proposal sent. They can accept or counter it.")}
-                    className="mt-2 rounded-full bg-white px-4 py-2 text-sm font-bold ring-1 ring-ink/15 transition hover:ring-emerald-600 disabled:opacity-50"
-                  >
-                    {d.proposed_owner_percent !== null ? "Send a different proposal" : "Propose this split"}
-                  </button>
-                  <p className="mt-2 text-xs text-slate-500">If you can’t agree, an admin looks at both sides and decides.</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      disabled={busy}
+                      onClick={() => run(() => api.post(`/disputes/${d.id}/settlement`, { ownerPercent: percent }), "Proposal sent. They can accept or counter it.")}
+                      className="rounded-full bg-white px-4 py-2 text-sm font-bold ring-1 ring-ink/15 transition hover:ring-emerald-600 disabled:opacity-50"
+                    >
+                      {d.proposed_owner_percent !== null ? "Send a different proposal" : "Propose this split"}
+                    </button>
+                    {d.can_escalate && (
+                      <button
+                        disabled={busy}
+                        onClick={() => run(() => api.post(`/disputes/${d.id}/escalate`), "Case raised to an admin for review.")}
+                        className="flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-sm font-bold text-white transition hover:bg-ink/90 disabled:opacity-50"
+                      >
+                        {busy ? <Loader2 className="size-4 animate-spin" /> : <Scale className="size-4" />}
+                        Raise to admin
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500">
+                    {d.can_escalate
+                      ? "Both sides have countered. You can keep negotiating or raise this case to an admin."
+                      : "If both sides counter once and still can’t agree, you can raise this case to an admin."}
+                  </p>
                 </section>
               )}
             </>

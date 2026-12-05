@@ -2,6 +2,7 @@ import { Outlet, Link, useNavigate } from "react-router-dom";
 import { HeartHandshake, User, Map, MailWarning, Users } from "lucide-react";
 import { useAuthStore } from "../stores/authStore";
 import { signOut } from "../lib/api";
+import { imageSrc } from "../lib/resourceMeta";
 import NotificationBell from "./NotificationBell";
 
 export default function Layout() {
@@ -35,7 +36,11 @@ export default function Layout() {
               {token ? (
                 <div className="flex items-center space-x-4">
                   <Link to="/profile" className="text-gray-600 hover:text-emerald-600" aria-label="Dashboard" title="Dashboard">
-                    <User className="w-5 h-5" />
+                    {user?.avatar_url ? (
+                      <img src={imageSrc(user.avatar_url)} alt={user.name} className="size-7 rounded-full object-cover ring-1 ring-ink/15" />
+                    ) : (
+                      <User className="w-5 h-5" />
+                    )}
                   </Link>
                   <Link to="/settings" className="text-sm font-semibold text-gray-600 hover:text-emerald-600">
                     Settings

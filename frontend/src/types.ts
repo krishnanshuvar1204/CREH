@@ -101,6 +101,10 @@ interface DisputeBase {
   responded_at: string | null;
   proposed_owner_percent: number | null;
   proposed_by_id: number | null;
+  owner_countered: boolean;
+  borrower_countered: boolean;
+  escalated_at: string | null;
+  escalated_by_id: number | null;
   resolved_owner_percent: number | null;
   resolution: "ADMIN" | "SETTLEMENT" | null;
   resolved_at: string | null;
@@ -116,6 +120,7 @@ export interface Dispute extends DisputeBase {
   can_respond: boolean;
   can_propose: boolean;
   can_accept: boolean;
+  can_escalate: boolean;
 }
 
 // GET /disputes (admin queue)
@@ -220,6 +225,7 @@ export interface Badge {
 export interface Reputation {
   user_id: number;
   name: string;
+  avatar_url?: string | null;
   score: number;
   review_count: number;
   average_rating: number | null;

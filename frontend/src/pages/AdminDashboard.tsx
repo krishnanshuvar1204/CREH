@@ -266,14 +266,21 @@ export default function AdminDashboard() {
                         </p>
                         <h2 className="font-display text-2xl font-bold leading-tight tracking-tight">{d.resource.title}</h2>
                       </div>
-                      <span
-                        className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
-                          isOpen ? "bg-red-100 text-red-800" : "bg-emerald-100 text-emerald-900"
-                        }`}
-                      >
-                        {isOpen ? <AlertTriangle className="size-3.5" /> : <CircleCheck className="size-3.5" />}
-                        {isOpen ? "Open" : "Resolved"}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isOpen && d.escalated_at && (
+                          <span className="flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
+                            <Scale className="size-3.5" /> Raised to admin
+                          </span>
+                        )}
+                        <span
+                          className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
+                            isOpen ? "bg-red-100 text-red-800" : "bg-emerald-100 text-emerald-900"
+                          }`}
+                        >
+                          {isOpen ? <AlertTriangle className="size-3.5" /> : <CircleCheck className="size-3.5" />}
+                          {isOpen ? "Open" : "Resolved"}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="mt-5 grid gap-3 sm:grid-cols-3">

@@ -4,6 +4,7 @@ import { User, VerificationStatus } from "../entity/User";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors";
 import { imageStorage } from "./imageStorage";
 import { invalidateDiscovery } from "./discoveryCache";
+import { invalidateReputation } from "./reputationService";
 
 const users = () => AppDataSource.getRepository(User);
 
@@ -55,6 +56,7 @@ export const updateMe = async (userId: number, input: UpdateProfileInput) => {
 
     if (Object.keys(patch).length) await users().update({ id: userId }, patch);
     if (patch.name !== undefined) await invalidateDiscovery("user.rename"); // owner name shown in results
+    if (patch.name !== undefined || patch.avatar_url !== undefined) await invalidateReputation(userId);
     return getMe(userId);
 };
 

@@ -46,7 +46,7 @@ const saveEvidence = async (images: string[] | undefined): Promise<string[]> => 
 const loadDispute = async (id: number): Promise<Dispute> => {
     const d = await disputes().findOne({
         where: { id },
-        relations: ["request", "raised_by", "proposed_by", "resolved_by"],
+        relations: ["request", "raised_by", "proposed_by", "resolved_by", "escalated_by"],
         withDeleted: true,
     });
     if (!d) throw notFound("Dispute not found");
@@ -159,8 +159,19 @@ export const proposeSettlement = async (userId: number, disputeId: number, owner
     const req = await loadRequest(d.request.id);
     const me = partyOf(d, req, userId);
     assertOpen(d);
+    if (d.escalated_at) throw conflict("This case has already been raised to an admin");
 
-    await disputes().update({ id: d.id }, { proposed_owner_percent: ownerPercent, proposed_by: { id: userId } as User });
+    // Countering the other party's standing proposal marks this side as having countered.
+    const isCounter = d.proposed_by !== null && d.proposed_by.id !== userId;
+    await disputes().update(
+        { id: d.id },
+        {
+            proposed_owner_percent: ownerPercent,
+            proposed_by: { id: userId } as User,
+            owner_countered: d.owner_countered || (isCounter && me === "owner"),
+            borrower_countered: d.borrower_countered || (isCounter && me === "requester"),
+        }
+    );
     const title = titleOf(req);
     const deposit = depositSummary(req);
     const detail = deposit
@@ -180,9 +191,30 @@ export const acceptSettlement = async (userId: number, disputeId: number) => {
     const req = await loadRequest(d.request.id);
     partyOf(d, req, userId);
     assertOpen(d);
+    if (d.escalated_at) throw conflict("This case has already been raised to an admin");
     if (d.proposed_owner_percent === null || !d.proposed_by) throw conflict("Nobody has proposed a settlement yet");
     if (d.proposed_by.id === userId) throw forbidden("The other party has to accept your proposal");
     await finalize(d.id, d.proposed_owner_percent, DisputeResolution.SETTLEMENT, "system", null, undefined);
+    return getDisputeView(userId, d.id);
+};
+
+export const escalateToAdmin = async (userId: number, disputeId: number) => {
+    const d = await loadDispute(disputeId);
+    const req = await loadRequest(d.request.id);
+    const me = partyOf(d, req, userId);
+    assertOpen(d);
+    if (d.escalated_at) throw conflict("This case has already been raised to an admin");
+    if (!d.owner_countered || !d.borrower_countered) {
+        throw conflict("Both sides must counter the split at least once before raising to an admin");
+    }
+
+    await disputes().update({ id: d.id }, { escalated_at: new Date(), escalated_by: { id: userId } as User });
+    const title = titleOf(req);
+    const actorName = me === "owner" ? req.resource.owner.name : req.requester.name;
+    const body = `${actorName} raised the case about "${title}" to an admin for review.`;
+    await (me === "owner"
+        ? notifyRequester(req, N.DISPUTE_OPENED, `Raised to admin: ${title}`, body)
+        : notifyOwner(req, N.DISPUTE_OPENED, `Raised to admin: ${title}`, body));
     return getDisputeView(userId, d.id);
 };
 
@@ -191,8 +223,8 @@ export const acceptSettlement = async (userId: number, disputeId: number) => {
 export const adminResolve = async (adminId: number, disputeId: number, ownerPercent: number, notes?: string) => {
     const d = await loadDispute(disputeId);
     assertOpen(d);
-    // Fairness: the other side gets its response window before anyone rules (cases opened before this existed have none).
-    if (d.response_due_at && !d.responded_at && d.response_due_at.getTime() > Date.now()) {
+    // Fairness: the other side gets its response window before anyone rules (unless escalated after negotiation).
+    if (!d.escalated_at && d.response_due_at && !d.responded_at && d.response_due_at.getTime() > Date.now()) {
         throw conflict(`The other party has until ${d.response_due_at.toISOString()} to respond`);
     }
     await finalize(d.id, ownerPercent, DisputeResolution.ADMIN, "admin", adminId, notes);
@@ -258,6 +290,10 @@ const withEvidence = (d: Dispute) => ({
     responded_at: d.responded_at,
     proposed_owner_percent: d.proposed_owner_percent,
     proposed_by_id: d.proposed_by?.id ?? null,
+    owner_countered: d.owner_countered,
+    borrower_countered: d.borrower_countered,
+    escalated_at: d.escalated_at,
+    escalated_by_id: d.escalated_by?.id ?? null,
     resolved_owner_percent: d.resolved_owner_percent,
     resolution: d.resolution,
     resolved_at: d.resolved_at,
@@ -271,6 +307,7 @@ export const getDisputeView = async (userId: number, disputeId: number) => {
     const me = partyOf(d, req, userId);
     const openedBy = openedByRole(d, req);
     const open = d.status === "OPEN";
+    const active = open && !d.escalated_at;
     return {
         ...withEvidence(d),
         request_id: req.id,
@@ -278,8 +315,9 @@ export const getDisputeView = async (userId: number, disputeId: number) => {
         opened_by: openedBy,
         deposit: depositSummary(req),
         can_respond: open && me !== openedBy && !d.responded_at,
-        can_propose: open,
-        can_accept: open && d.proposed_owner_percent !== null && d.proposed_by?.id !== userId,
+        can_propose: active,
+        can_accept: active && d.proposed_owner_percent !== null && d.proposed_by?.id !== userId,
+        can_escalate: active && d.owner_countered && d.borrower_countered,
     };
 };
 
@@ -295,14 +333,14 @@ export const getDisputeForRequest = async (userId: number, requestId: number) =>
 export const listDisputesForAdmin = async (state: "open" | "resolved") => {
     const rows = await disputes().find({
         where: { status: state === "open" ? "OPEN" : "RESOLVED" },
-        relations: ["request", "raised_by", "proposed_by"],
+        relations: ["request", "raised_by", "proposed_by", "escalated_by"],
         order: { created_at: state === "open" ? "ASC" : "DESC" },
         withDeleted: true,
     });
     const out = [];
     for (const d of rows) {
         const req = await loadRequest(d.request.id);
-        const pending = !!d.response_due_at && !d.responded_at && d.response_due_at.getTime() > Date.now();
+        const pending = !d.escalated_at && !!d.response_due_at && !d.responded_at && d.response_due_at.getTime() > Date.now();
         out.push({
             ...withEvidence(d),
             raised_by: { id: d.raised_by.id, name: d.raised_by.name, role: openedByRole(d, req) },

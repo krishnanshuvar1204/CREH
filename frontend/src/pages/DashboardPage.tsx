@@ -277,6 +277,7 @@ export default function DashboardPage() {
   const onSaved = async (message: string, ok = true) => {
     closeForm();
     await load();
+    void qc.invalidateQueries({ queryKey: ["discovery"] });
     setTab("items");
     setToast({ text: message, tone: ok ? "ok" : "err" });
   };
@@ -287,6 +288,7 @@ export default function DashboardPage() {
     try {
       await api.patch(`/resources/${res.id}`, { availability: next });
       await load();
+      void qc.invalidateQueries({ queryKey: ["discovery"] });
       setToast({ text: next === "UNAVAILABLE" ? "Item paused. Neighbors can’t see it." : "Item is live again.", tone: "ok" });
     } catch (e) {
       setToast({ text: apiError(e, "Couldn’t update the item."), tone: "err" });
@@ -303,6 +305,7 @@ export default function DashboardPage() {
     try {
       await api.delete(`/resources/${res.id}`);
       await load();
+      void qc.invalidateQueries({ queryKey: ["discovery"] });
       setToast({ text: "Item deleted.", tone: "ok" });
     } catch (e) {
       setToast({ text: apiError(e, "Couldn’t delete the item."), tone: "err" });
@@ -342,8 +345,12 @@ export default function DashboardPage() {
       <li className="rounded-2xl bg-white p-5 ring-1 ring-ink/10 transition duration-300 hover:shadow-[0_16px_32px_-20px_rgba(11,42,34,0.35)]">
         <div className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 items-center gap-4">
-            <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-emerald-100 font-display text-lg font-bold text-emerald-800">
-              {(role === "borrower" ? req.resource.owner.name : req.requester.name)?.charAt(0).toUpperCase()}
+            <span className="relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-emerald-100 font-display text-lg font-bold text-emerald-800">
+              {req.resource?.image_urls?.[0] ? (
+                <img src={imageSrc(req.resource.image_urls[0])} alt={req.resource.title} className="absolute inset-0 size-full object-cover" />
+              ) : (
+                (role === "borrower" ? req.resource.owner.name : req.requester.name)?.charAt(0).toUpperCase()
+              )}
             </span>
             <div className="min-w-0">
               <h3 className="truncate font-display text-lg font-bold leading-tight">{req.resource.title}</h3>
@@ -514,8 +521,12 @@ export default function DashboardPage() {
         {/* Header */}
         <div className="rise flex flex-wrap items-center justify-between gap-6">
           <div className="flex items-center gap-5">
-            <span className="grid size-16 place-items-center rounded-2xl bg-emerald-600 font-display text-3xl font-extrabold text-white shadow-[0_14px_28px_-12px_rgba(5,150,105,0.7)]">
-              {initial}
+            <span className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-2xl bg-emerald-600 font-display text-3xl font-extrabold text-white shadow-[0_14px_28px_-12px_rgba(5,150,105,0.7)]">
+              {user.avatar_url ? (
+                <img src={imageSrc(user.avatar_url)} alt={user.name} className="size-full object-cover" />
+              ) : (
+                initial
+              )}
             </span>
             <div>
               <h1 className="text-3xl font-extrabold tracking-[-0.03em] sm:text-4xl">Hi, {user.name}</h1>
@@ -622,11 +633,12 @@ export default function DashboardPage() {
                       : res.availability.charAt(0) + res.availability.slice(1).toLowerCase();
                 return (
                   <li key={res.id} className="flex flex-col overflow-hidden rounded-2xl bg-white ring-1 ring-ink/10 transition duration-300 hover:-translate-y-1 hover:shadow-[0_20px_36px_-20px_rgba(11,42,34,0.35)]">
-                    <div
-                      className="relative grid h-32 place-items-center bg-emerald-100 bg-cover bg-center text-emerald-700"
-                      style={cover ? { backgroundImage: `url(${cover})` } : undefined}
-                    >
-                      {!cover && <Package className="size-10 opacity-60" />}
+                    <div className="relative grid h-32 place-items-center overflow-hidden bg-emerald-100 text-emerald-700">
+                      {cover ? (
+                        <img src={cover} alt={res.title} className="absolute inset-0 size-full object-cover" />
+                      ) : (
+                        <Package className="size-10 opacity-60" />
+                      )}
                       <span
                         className={`absolute left-3 top-3 rounded-full px-2.5 py-1 text-xs font-bold ${
                           res.availability === "AVAILABLE" ? "bg-emerald-600 text-white" : "bg-ink/80 text-white"

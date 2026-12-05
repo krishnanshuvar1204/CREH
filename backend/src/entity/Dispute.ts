@@ -61,6 +61,19 @@ export class Dispute {
     @ManyToOne(() => User, { nullable: true })
     proposed_by: User | null;
 
+    // Tracks whether each side has countered a split proposal at least once (unlocks manual escalation to an admin).
+    @Column({ type: "boolean", default: false })
+    owner_countered: boolean;
+
+    @Column({ type: "boolean", default: false })
+    borrower_countered: boolean;
+
+    @Column({ type: "timestamptz", nullable: true })
+    escalated_at: Date | null;
+
+    @ManyToOne(() => User, { nullable: true })
+    escalated_by: User | null;
+
     // The final decision. 0 = full refund to the borrower, 100 = the owner keeps the whole deposit.
     @Column({ type: "smallint", nullable: true })
     resolved_owner_percent: number | null;

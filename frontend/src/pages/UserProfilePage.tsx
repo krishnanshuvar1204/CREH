@@ -5,6 +5,7 @@ import { Flag, Loader2 } from "lucide-react";
 import ReportModal from "../components/ReportModal";
 import { useAuthStore } from "../stores/authStore";
 import { api } from "../lib/api";
+import { imageSrc } from "../lib/resourceMeta";
 import { withMockFallback } from "../mocks/withMockFallback";
 import { mockReputation, mockReviews } from "../mocks/trust";
 import DemoBadge from "../components/DemoBadge";
@@ -46,7 +47,12 @@ export default function UserProfilePage() {
     <div className="w-full flex-1 bg-cream text-ink">
       <div className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-3xl font-extrabold tracking-[-0.03em]">{r.name}</h1>
+          <div className="flex items-center gap-4">
+            <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-2xl bg-emerald-600 font-display text-2xl font-extrabold text-white">
+              {r.avatar_url ? <img src={imageSrc(r.avatar_url)} alt={r.name} className="size-full object-cover" /> : r.name.charAt(0).toUpperCase()}
+            </span>
+            <h1 className="text-3xl font-extrabold tracking-[-0.03em]">{r.name}</h1>
+          </div>
           {(rep.data.isMock || reviews.data?.isMock) && <DemoBadge />}
         </div>
         <p className="mt-2"><ReputationLine rep={r} /></p>

@@ -28,4 +28,5 @@ export const MAX_IMAGES = 5;
 
 // Image URLs are either absolute (CDN) or a path served by the API (/uploads/...).
 const API_ORIGIN = ((import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:5000/api").replace(/\/api\/?$/, "");
-export const imageSrc = (url?: string | null) => (!url ? undefined : /^https?:\/\//.test(url) ? url : `${API_ORIGIN}${url}`);
+export const imageSrc = (url?: string | null) =>
+  !url ? undefined : /^(https?:\/\/|data:|blob:)/.test(url) ? url : `${API_ORIGIN}${url.startsWith("/") ? "" : "/"}${url}`;

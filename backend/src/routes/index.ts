@@ -37,6 +37,7 @@ import {
     cancelRequest,
     createRequest,
     acceptSettlement,
+    escalateDispute,
     getDisputes,
     getMyRequests,
     getPayouts,
@@ -144,6 +145,7 @@ router.get("/requests/:requestId/dispute", requireAuth, requestIdParams, getRequ
 router.post("/disputes/:disputeId/respond", requireAuth, disputeIdParams, validate(schemas.respondDisputeSchema), respondToDispute);
 router.post("/disputes/:disputeId/settlement", requireAuth, disputeIdParams, validate(schemas.settlementSchema), proposeSettlement);
 router.post("/disputes/:disputeId/settlement/accept", requireAuth, disputeIdParams, acceptSettlement);
+router.post("/disputes/:disputeId/escalate", requireAuth, disputeIdParams, escalateDispute);
 router.post(
     "/requests/:requestId/review-return",
     requireAuth,

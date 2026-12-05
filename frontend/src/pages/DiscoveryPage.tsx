@@ -95,6 +95,7 @@ export default function DiscoveryPage() {
   const [availability, setAvailability] = useState<string[]>(["AVAILABLE"]);
   const [sort, setSort] = useState<DiscoverySort>("distance");
   const [selectedResource, setSelectedResource] = useState<any>(null);
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [reportingResource, setReportingResource] = useState(false);
   const [hoveredId, setHoveredId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
@@ -190,6 +191,7 @@ export default function DiscoveryPage() {
 
   function openDetail(resource: any) {
     setSelectedResource(resource);
+    setActivePhotoIdx(0);
     setRequestStatus("idle");
     setRequestMessage("");
     const today = new Date().toISOString().slice(0, 10);
@@ -403,11 +405,12 @@ export default function DiscoveryPage() {
                     active ? "ring-2 ring-emerald-600" : "ring-ink/10"
                   }`}
                 >
-                  <span
-                    className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-emerald-100 text-emerald-700 bg-cover bg-center"
-                    style={resource.image_urls?.[0] ? { backgroundImage: `url(${imageSrc(resource.image_urls[0])})` } : undefined}
-                  >
-                    {!resource.image_urls?.[0] && <Icon className="size-7" />}
+                  <span className="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl bg-emerald-100 text-emerald-700">
+                    {resource.image_urls?.[0] ? (
+                      <img src={imageSrc(resource.image_urls[0])} alt={resource.title} className="absolute inset-0 size-full object-cover" />
+                    ) : (
+                      <Icon className="size-7" />
+                    )}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-start justify-between gap-2">
@@ -539,16 +542,16 @@ export default function DiscoveryPage() {
             onClick={(e) => e.stopPropagation()}
             className="rise flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-t-[2rem] bg-cream shadow-[0_40px_80px_-20px_rgba(11,42,34,0.6)] sm:rounded-[2rem]"
           >
-            <div
-              className="relative flex h-44 shrink-0 items-end bg-emerald-600 bg-cover bg-center p-6 sm:h-52"
-              style={
-                selectedResource.image_urls?.[0]
-                  ? { backgroundImage: `url(${imageSrc(selectedResource.image_urls[0])})` }
-                  : undefined
-              }
-            >
+            <div className="relative flex h-44 shrink-0 items-end overflow-hidden bg-emerald-600 p-6 sm:h-52">
               {selectedResource.image_urls?.[0] ? (
-                <div className="absolute inset-0 bg-gradient-to-t from-ink/85 to-transparent" />
+                <>
+                  <img
+                    src={imageSrc(selectedResource.image_urls[activePhotoIdx] ?? selectedResource.image_urls[0])}
+                    alt={selectedResource.title}
+                    className="absolute inset-0 size-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-ink/85 to-transparent" />
+                </>
               ) : (
                 <>
                   <div
@@ -579,6 +582,22 @@ export default function DiscoveryPage() {
             </div>
 
             <div className="space-y-5 overflow-y-auto p-6 sm:p-7">
+              {selectedResource.image_urls?.length > 1 && (
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {selectedResource.image_urls.map((url: string, idx: number) => (
+                    <button
+                      key={url}
+                      type="button"
+                      onClick={() => setActivePhotoIdx(idx)}
+                      className={`relative size-16 shrink-0 overflow-hidden rounded-xl bg-emerald-100 ring-2 transition ${
+                        idx === activePhotoIdx ? "ring-emerald-600" : "ring-transparent opacity-75 hover:opacity-100"
+                      }`}
+                    >
+                      <img src={imageSrc(url)} alt={`${selectedResource.title} ${idx + 1}`} className="size-full object-cover" />
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-2xl bg-white p-4 ring-1 ring-ink/10">
                   <p className="text-xs font-semibold text-slate-500">Shared by</p>

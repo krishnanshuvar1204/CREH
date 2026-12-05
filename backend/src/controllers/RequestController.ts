@@ -71,6 +71,10 @@ export const acceptSettlement = async (req: Request, res: Response) => {
     res.json(await disputeService.acceptSettlement(req.user!.id, req.valid!.params.disputeId));
 };
 
+export const escalateDispute = async (req: Request, res: Response) => {
+    res.json(await disputeService.escalateToAdmin(req.user!.id, req.valid!.params.disputeId));
+};
+
 // ---- Admin: disputes ----
 export const getDisputes = async (req: Request, res: Response) => {
     res.json(await disputeService.listDisputesForAdmin(req.valid!.query.state));

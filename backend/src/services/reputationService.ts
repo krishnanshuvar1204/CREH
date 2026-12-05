@@ -108,12 +108,13 @@ const loadStats = async (userId: number) => {
     };
 };
 
-const cacheKey = (userId: number) => `reputation:v2:${userId}`;
+const cacheKey = (userId: number) => `reputation:v3:${userId}`;
 const CACHE_TTL_S = 300;
 
 export interface Reputation {
     user_id: number;
     name: string;
+    avatar_url: string | null;
     score: number;
     review_count: number;
     average_rating: number | null;
@@ -132,6 +133,7 @@ export const recomputeReputation = async (userId: number): Promise<Reputation | 
     const rep: Reputation = {
         user_id: userId,
         name: user.name,
+        avatar_url: user.avatar_url ?? null,
         score,
         review_count: stats.review_count,
         average_rating: stats.average_rating,
