@@ -28,6 +28,7 @@ export interface CreateResourceInput {
     resource_type: ResourceType;
     sharing_radius_m: number;
     lending_duration_days?: number;
+    security_deposit_amount?: number | null;
     location: { lat: number; lng: number };
 }
 
@@ -37,6 +38,7 @@ export const createResource = async (ownerId: number, input: CreateResourceInput
     const { location, ...rest } = input;
     const entity = resources().create({
         ...rest,
+        security_deposit_amount: rest.resource_type === ResourceType.DONATION ? null : rest.security_deposit_amount ?? null,
         is_donation: rest.resource_type === ResourceType.DONATION,
         image_urls: [],
         owner: { id: ownerId } as User,
@@ -92,6 +94,26 @@ export const updateResource = async (userId: number, id: number, input: UpdateRe
     const resource = await loadOwned(userId, id);
     assertNotHidden(resource);
     const { location, availability, ...rest } = input;
+
+    // The deal a borrower agreed to (type, deposit, duration, pickup spot) must not move under them. The edit form
+    // sends every field, so only a real change counts.
+    const current = resource.location as unknown as { coordinates?: [number, number] } | null;
+    const moved =
+        !!location &&
+        (!current?.coordinates || Math.abs(current.coordinates[0] - location.lng) > 1e-6 || Math.abs(current.coordinates[1] - location.lat) > 1e-6);
+    const termsChanged =
+        moved ||
+        (rest.resource_type !== undefined && rest.resource_type !== resource.resource_type) ||
+        (rest.lending_duration_days !== undefined && (rest.lending_duration_days ?? null) !== (resource.lending_duration_days ?? null)) ||
+        (rest.security_deposit_amount !== undefined && Number(rest.security_deposit_amount ?? 0) !== Number(resource.security_deposit_amount ?? 0));
+    if (termsChanged) {
+        const open = await AppDataSource.getRepository(Request).count({ where: { resource: { id }, status: In(OPEN_EXCHANGE) } });
+        if (open > 0) {
+            throw conflict("This item has an exchange in progress. Type, location, duration and deposit can be changed once it is finished.");
+        }
+    }
+    const effectiveType = rest.resource_type ?? resource.resource_type;
+    if (effectiveType === ResourceType.DONATION) rest.security_deposit_amount = null;
 
     if (availability !== undefined && availability !== resource.availability) {
         // Pause / resume is only possible while no exchange is in flight.

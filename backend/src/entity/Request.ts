@@ -1,13 +1,15 @@
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, CreateDateColumn, UpdateDateColumn, Index } from "typeorm";
+import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, OneToMany, JoinColumn, CreateDateColumn, UpdateDateColumn, Index } from "typeorm";
 import { User } from "./User";
 import { Resource } from "./Resource";
+import { Payment } from "./Payment";
 
 // Legal transitions live in services/requestStateMachine.ts.
 export enum RequestStatus {
     PENDING = "PENDING", // Waiting for the owner
     APPROVED = "APPROVED", // Owner approved; item is RESERVED and the exact pickup location is revealed
     REJECTED = "REJECTED", // Owner declined
-    CANCELLED = "CANCELLED", // Withdrawn by the requester (or by the owner after approval)
+    CANCELLED = "CANCELLED", // Withdrawn by the requester (or by the owner after approval), or auto-cancelled (no payment / no pickup)
+    EXPIRED = "EXPIRED", // Nobody answered a PENDING request in time
     SUPERSEDED = "SUPERSEDED", // Another request for the same item was approved first
     ACTIVE = "ACTIVE", // Picked up, item is with the requester
     OVERDUE = "OVERDUE", // ACTIVE and past due_date
@@ -69,12 +71,21 @@ export class Request {
     @Column({ type: "timestamptz", nullable: true })
     returned_at: Date | null;
 
-    // Optional mock deposit (D-001): null or 0 means no deposit.
+    // Snapshot of the listing's deposit (INR) taken when the request is created: the owner sets it on the listing,
+    // the borrower cannot change it, and later listing edits do not alter an agreed request. null = no deposit.
     @Column("decimal", { precision: 10, scale: 2, nullable: true })
     security_deposit_amount: number | null;
 
+    // True once the deposit has been received (the outcome lives on the payment row: held / refunded / split).
     @Column({ default: false })
     deposit_paid: boolean;
+
+    // Why the system ended this request (auto-expiry, no payment, no pickup...). null for manual actions.
+    @Column({ type: "varchar", length: 200, nullable: true })
+    status_reason: string | null;
+
+    @OneToMany(() => Payment, (p) => p.request)
+    payments: Payment[];
 
     @CreateDateColumn()
     created_at: Date;

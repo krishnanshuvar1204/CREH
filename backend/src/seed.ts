@@ -56,8 +56,9 @@ async function seed() {
             {
                 owner: admin,
                 title: "Professional DSLR Camera",
-                description: "Canon EOS 5D Mark IV. Great for weekend shoots. Security deposit required.",
+                description: "Canon EOS 5D Mark IV. Great for weekend shoots. Refundable security deposit required.",
                 category: ResourceCategory.ELECTRONICS,
+                security_deposit_amount: 500,
                 location: { type: "Point", coordinates: [-122.425, 37.775] } as any,
                 sharing_radius_m: 5000,
                 lending_duration_days: 5,
@@ -68,6 +69,7 @@ async function seed() {
                 title: "Makita Power Drill Set",
                 description: "Includes drill, batteries, and bit set. Please return fully charged.",
                 category: ResourceCategory.TOOLS,
+                security_deposit_amount: 100,
                 location: { type: "Point", coordinates: [-122.415, 37.785] } as any,
                 sharing_radius_m: 5000,
                 lending_duration_days: 3,

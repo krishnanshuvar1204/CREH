@@ -1,94 +1,41 @@
-import crypto from "crypto";
 import { Request, Response } from "express";
-import Razorpay from "razorpay";
-import { env } from "../config/env";
-import { badRequest, HttpError, unauthorized } from "../lib/errors";
-import { logger } from "../lib/logger";
+import * as paymentService from "../services/paymentService";
 import * as requestService from "../services/requestService";
+import { logger } from "../lib/logger";
+import { env } from "../config/env";
 
-const getRazorpayClient = () => {
-    if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) {
-        throw unauthorized("Razorpay credentials are not configured");
-    }
-    return new Razorpay({
-        key_id: env.RAZORPAY_KEY_ID,
-        key_secret: env.RAZORPAY_KEY_SECRET,
-    });
-};
-
+// Starts a deposit payment. The amount comes from the request (the owner's deposit on the listing), never the client.
 export const createOrder = async (req: Request, res: Response) => {
-    const { amount, currency, receipt, requestId } = req.valid!.body as {
-        amount?: number;
-        currency: string;
-        receipt?: string;
-        requestId?: number;
-    };
-
-    let orderAmount = amount;
-    if (requestId !== undefined) {
-        const request = await requestService.assertPayableDeposit(req.user!.id, requestId);
-        orderAmount = Math.round(Number(request.security_deposit_amount) * 100);
-    }
-    if (!orderAmount || orderAmount < 100) {
-        throw badRequest("Amount must be at least 100 paise (1 INR)");
-    }
-
-    const razorpay = getRazorpayClient();
-
-    try {
-        const order = await razorpay.orders.create({
-            amount: orderAmount,
-            currency,
-            receipt: receipt || (requestId ? `req_${requestId}_${Date.now()}` : `rcpt_${Date.now()}`),
-        });
-        res.json({
-            order_id: order.id,
-            amount: order.amount,
-            currency: order.currency,
-        });
-    } catch (err: any) {
-        if (err?.statusCode === 401) {
-            throw unauthorized("Razorpay authentication failed");
-        }
-        logger.error({ err, userId: req.user?.id }, "Razorpay order creation failed");
-        throw new HttpError(500, "Failed to create payment order");
-    }
+    const order = await paymentService.createDepositOrder(req.user!.id, req.valid!.body.requestId);
+    res.json({ order_id: order.order_id, amount: order.amount, currency: order.currency });
 };
 
+// Called by the browser after the Razorpay popup succeeds. Razorpay is asked to confirm it; the signature alone is not trusted.
 export const verifyPayment = async (req: Request, res: Response) => {
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, requestId } = req.valid!.body as {
-        razorpay_order_id: string;
-        razorpay_payment_id: string;
-        razorpay_signature: string;
-        requestId?: number;
-    };
+    const { requestId } = await paymentService.verifyAndCapture(req.user!.id, req.valid!.body);
+    const request = await requestService.getRequestForViewer(req.user!.id, requestId);
+    res.json({ success: true, message: "Deposit paid. Collect the item from the owner.", request });
+};
 
-    if (!env.RAZORPAY_KEY_SECRET) {
-        throw unauthorized("Razorpay credentials are not configured");
+// Razorpay -> us. Mounted with a raw body parser (the signature covers the exact bytes), outside the user routes.
+export const razorpayWebhook = async (req: Request, res: Response) => {
+    if (!env.RAZORPAY_WEBHOOK_SECRET) return void res.status(503).json({ error: "Webhook is not configured" });
+    const raw: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from("");
+    if (!paymentService.verifyWebhookSignature(raw, req.get("x-razorpay-signature"))) {
+        return void res.status(400).json({ error: "Invalid signature" });
     }
-
-    const expected = crypto
-        .createHmac("sha256", env.RAZORPAY_KEY_SECRET)
-        .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-        .digest("hex");
-
-    const expectedBuf = Buffer.from(expected, "utf8");
-    const actualBuf = Buffer.from(razorpay_signature, "utf8");
-    if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
-        throw badRequest("Invalid payment signature");
+    let event: unknown;
+    try {
+        event = JSON.parse(raw.toString("utf8"));
+    } catch {
+        return void res.status(400).json({ error: "Invalid payload" });
     }
-
-    let updatedRequest: ReturnType<typeof requestService.toViewerRequest> | undefined;
-    if (requestId !== undefined) {
-        const saved = await requestService.payDeposit(req.user!.id, requestId);
-        updatedRequest = requestService.toViewerRequest(saved, req.user!.id);
+    try {
+        const result = await paymentService.handleWebhookEvent(event);
+        res.json({ status: result });
+    } catch (err) {
+        // Non-2xx makes Razorpay retry later, which is what we want for a transient failure.
+        logger.error({ err }, "Razorpay webhook handling failed");
+        res.status(500).json({ error: "Could not process the event" });
     }
-
-    res.json({
-        success: true,
-        message: updatedRequest ? "Deposit paid. Collect the item from the owner." : "Payment verified.",
-        razorpay_order_id,
-        razorpay_payment_id,
-        ...(updatedRequest ? { request: updatedRequest } : {}),
-    });
 };

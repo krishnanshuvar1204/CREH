@@ -1,3 +1,4 @@
+import { depositOf, inr } from "../lib/money";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import ReportModal from "../components/ReportModal";
@@ -103,7 +104,6 @@ export default function DiscoveryPage() {
   const [requestMessage, setRequestMessage] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [deposit, setDeposit] = useState("");
 
   const recenter = (lat: number, lng: number, zoom = 13) => {
     setOrigin({ lat, lng });
@@ -195,7 +195,6 @@ export default function DiscoveryPage() {
     const today = new Date().toISOString().slice(0, 10);
     setStartDate(today);
     setEndDate(today);
-    setDeposit("");
   }
 
   function closeDetail() {
@@ -219,7 +218,6 @@ export default function DiscoveryPage() {
       await api.post("/requests", {
         resourceId: selectedResource.id,
         ...(donation ? {} : { requested_start: startDate, requested_end: endDate }),
-        ...(Number(deposit) > 0 ? { security_deposit_amount: Number(deposit) } : {}),
       });
       setRequestStatus("sent");
       setRequestMessage("Request sent. The owner will approve or decline it; track it on your dashboard.");
@@ -428,6 +426,11 @@ export default function DiscoveryPage() {
                         {resource.is_donation ? <Gift className="size-3.5" /> : <Clock className="size-3.5" />}
                         {resource.is_donation ? "Free" : `${resource.lending_duration_days} days`}
                       </span>
+                      {depositOf(resource.security_deposit_amount) > 0 && (
+                        <span className="flex items-center gap-1 rounded-full bg-ink/5 px-2.5 py-1 text-ink/80" title="Refundable deposit, set by the owner">
+                          <ShieldCheck className="size-3.5" /> {inr(resource.security_deposit_amount)} deposit
+                        </span>
+                      )}
                       <span className="text-slate-500">{categoryLabel(resource.category)}</span>
                       {resource.owner && (
                         <span className="ml-auto flex items-center gap-1 text-amber-700">
@@ -589,7 +592,7 @@ export default function DiscoveryPage() {
                     )}
                   </p>
                   <p className="mt-0.5 flex items-center gap-1 text-sm font-semibold text-amber-700">
-                    <Star className="size-3.5 fill-current" /> {selectedResource.owner?.reputation ?? "–"}
+                    <Star className="size-3.5 fill-current" /> {selectedResource.owner?.reputation ?? "â€“"}
                   </p>
                 </div>
                 <div className="rounded-2xl bg-white p-4 ring-1 ring-ink/10">
@@ -649,24 +652,18 @@ export default function DiscoveryPage() {
                   {selectedResource.lending_duration_days ? (
                     <p className="text-xs text-slate-500">This owner lends for up to {selectedResource.lending_duration_days} days.</p>
                   ) : null}
-                  <label className="block text-sm font-semibold">
-                    Security deposit (optional, mock)
-                    <input
-                      type="number"
-                      min={0}
-                      step="1"
-                      inputMode="decimal"
-                      placeholder="0 = no deposit"
-                      value={deposit}
-                      onChange={(e) => setDeposit(e.target.value)}
-                      className="mt-1 w-full rounded-xl bg-white px-3 py-2.5 ring-1 ring-ink/15 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                    />
-                  </label>
-                  {Number(deposit) > 0 && (
-                    <p className="flex items-start gap-2 text-xs text-emerald-900/80">
-                      <ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-700" />
-                      You pay this after approval; it is returned when the owner confirms the item came back.
-                    </p>
+                  {depositOf(selectedResource.security_deposit_amount) > 0 ? (
+                    <div className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-950 ring-1 ring-emerald-600/20">
+                      <p className="flex items-center gap-2 font-bold">
+                        <ShieldCheck className="size-4 shrink-0 text-emerald-700" />
+                        Refundable deposit: {inr(selectedResource.security_deposit_amount)}
+                      </p>
+                      <p className="mt-1 text-xs text-emerald-900/80">
+                        Set by the owner. You pay it online only after they approve your request, and it goes back to you in full when the item is returned in good shape.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-500">No deposit is required for this item.</p>
                   )}
                 </fieldset>
               )}

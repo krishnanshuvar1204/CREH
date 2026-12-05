@@ -19,6 +19,8 @@ export interface Resource {
   resource_type: ResourceType;
   is_donation: boolean;
   lending_duration_days: number | null;
+  // Refundable deposit in INR, set by the owner (loans only). The API sends a number from discovery and a decimal string elsewhere.
+  security_deposit_amount: number | string | null;
   sharing_radius_m: number;
   image_urls: string[];
   availability: ResourceAvailability;
@@ -44,6 +46,7 @@ export type RequestStatus =
   | "APPROVED"
   | "REJECTED"
   | "CANCELLED"
+  | "EXPIRED"
   | "SUPERSEDED"
   | "ACTIVE"
   | "OVERDUE"
@@ -53,11 +56,25 @@ export type RequestStatus =
   | "RESOLVED_REFUNDED"
   | "RESOLVED_PAID_TO_OWNER";
 
+// What both parties see about the deposit (amounts in INR).
+export type DepositStatus = "unpaid" | "held" | "refunded" | "refund_pending" | "split" | "forfeited";
+export interface DepositSummary {
+  amount: number;
+  status: DepositStatus;
+  refunded: number;
+  refund_due: number;
+  owner_share: number;
+  owner_paid_out: boolean;
+}
+
 export interface ExchangeRequest {
   id: number;
   status: RequestStatus;
-  security_deposit_amount: number | null;
+  // Snapshot of the listing's deposit at request time (owner-set; the borrower cannot change it).
+  security_deposit_amount: number | string | null;
   deposit_paid: boolean;
+  deposit: DepositSummary | null;
+  status_reason: string | null;
   requested_start: string | null;
   requested_end: string | null;
   due_date: string | null;
@@ -69,14 +86,65 @@ export interface ExchangeRequest {
   requester: PublicUser;
 }
 
-export interface Dispute {
+export type DisputeKind = "NON_RETURN" | "DAMAGE" | "NOT_AS_DESCRIBED" | "OTHER";
+
+interface DisputeBase {
   id: number;
+  kind: DisputeKind;
   reason: string;
+  evidence_urls: string[];
   status: "OPEN" | "RESOLVED";
-  admin_notes: string | null;
   created_at: string;
-  request: ExchangeRequest;
-  raised_by: PublicUser;
+  response_due_at: string | null;
+  response_text: string | null;
+  response_evidence_urls: string[];
+  responded_at: string | null;
+  proposed_owner_percent: number | null;
+  proposed_by_id: number | null;
+  resolved_owner_percent: number | null;
+  resolution: "ADMIN" | "SETTLEMENT" | null;
+  resolved_at: string | null;
+  admin_notes: string | null;
+}
+
+// GET /requests/:id/dispute (what a party of the exchange sees)
+export interface Dispute extends DisputeBase {
+  request_id: number;
+  my_role: "owner" | "requester";
+  opened_by: "owner" | "requester";
+  deposit: DepositSummary | null;
+  can_respond: boolean;
+  can_propose: boolean;
+  can_accept: boolean;
+}
+
+// GET /disputes (admin queue)
+export interface AdminDispute extends DisputeBase {
+  raised_by: { id: number; name: string; role: "owner" | "requester" };
+  request: { id: number; status: RequestStatus; due_date: string | null; returned_at: string | null };
+  resource: { id: number; title: string };
+  owner: { id: number; name: string };
+  borrower: { id: number; name: string };
+  deposit: DepositSummary | null;
+  awaiting_response: boolean;
+  can_decide: boolean;
+}
+
+// GET /admin/payouts
+export interface Payout {
+  payment_id: number;
+  request_id: number;
+  resource_title: string;
+  owner: { id: number; name: string; email: string };
+  borrower: { id: number; name: string };
+  deposit: number;
+  owner_share: number;
+  refunded_to_borrower: number;
+  refund_pending: boolean;
+  refund_error: string | null;
+  settled_at: string | null;
+  paid_out_at: string | null;
+  payout_note: string | null;
 }
 
 export type VerificationStatus = "unverified" | "email_verified" | "community_pending" | "community_verified";
@@ -116,7 +184,10 @@ export type NotificationType =
   | "overdue_reminder"
   | "review_received"
   | "group_announcement"
-  | "moderation_notice";
+  | "moderation_notice"
+  | "deposit_refunded"
+  | "request_expired"
+  | "settlement_proposed";
 
 export interface AppNotification {
   id: number;

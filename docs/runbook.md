@@ -31,6 +31,15 @@ Required or strongly recommended:
 | `SENTRY_DSN`, `RELEASE` | Optional error tracking |
 | `CLOUDINARY_*` | Optional; without it photos go to local `backend/uploads/` (needs a persistent volume, and only works with one API instance) |
 | `MAPBOX_ACCESS_TOKEN` | Optional server-side geocoding |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Deposits (INR). Without them paying a deposit returns 503; everything else works. Use live keys only in production. |
+| `RAZORPAY_WEBHOOK_SECRET` | Dashboard > Webhooks: URL `https://<api>/api/webhooks/razorpay`, events `payment.authorized`, `payment.captured`, `order.paid`, `refund.created`, `refund.processed`. Recovers payments when the browser closes before confirming. |
+| `REQUEST_EXPIRY_HOURS` (72), `PAYMENT_WINDOW_HOURS` (48), `NO_SHOW_GRACE_HOURS` (48), `APPROVED_PICKUP_DAYS` (7), `OWNER_REVIEW_WINDOW_HOURS` (72), `NON_RETURN_CLAIM_DAYS` (3), `DISPUTE_RESPONSE_HOURS` (48) | Exchange timeouts, enforced by the reminder sweep. Fractions are allowed (handy for testing). |
+
+### Deposits, refunds and payouts
+- The owner sets the deposit on the listing; it is copied onto each request. The borrower pays it into the platform's Razorpay account and it is **held**.
+- Refunds (cancel, confirmed return, timeouts, admin/settlement outcome) are issued through the Razorpay API and retried by the sweep if they fail (`payments.refund_error`).
+- The owner's share of a decided case is **not paid automatically**. Admin > Owner payouts lists what is due; pay the owner by bank/UPI and press "Mark as paid out".
+- Money that arrives when it cannot be held (a payment racing a cancellation) is refunded in full and recorded as `RETURNED`.
 
 Frontend build-time variables: `VITE_API_URL`, `VITE_MAPBOX_TOKEN`, `VITE_SENTRY_DSN` (optional), `VITE_RELEASE`. Leave `VITE_ENABLE_MOCK_FALLBACK` unset in production.
 

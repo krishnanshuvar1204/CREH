@@ -18,6 +18,7 @@ tags:
   - { name: Resources }
   - { name: Discovery }
   - { name: Requests }
+  - { name: Payments }
   - { name: Chat }
   - { name: Notifications }
   - { name: Trust }
@@ -67,7 +68,7 @@ components:
     Availability: { type: string, enum: [AVAILABLE, RESERVED, BORROWED, UNAVAILABLE] }
     RequestStatus:
       type: string
-      enum: [PENDING, APPROVED, REJECTED, CANCELLED, SUPERSEDED, ACTIVE, OVERDUE, RETURNED_PENDING_REVIEW, COMPLETED, DISPUTED, RESOLVED_REFUNDED, RESOLVED_PAID_TO_OWNER]
+      enum: [PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED, SUPERSEDED, ACTIVE, OVERDUE, RETURNED_PENDING_REVIEW, COMPLETED, DISPUTED, RESOLVED_REFUNDED, RESOLVED_PAID_TO_OWNER]
     PublicUser:
       type: object
       description: The only view of another member the API returns (no email, phone or location).
@@ -114,6 +115,7 @@ components:
         resource_type: { type: string, enum: [LOAN, DONATION] }
         is_donation: { type: boolean }
         lending_duration_days: { type: [integer, "null"] }
+        security_deposit_amount: { type: [number, "null"], description: "Refundable deposit in INR, set by the owner (loans only). Null when there is none." }
         sharing_radius_m: { type: integer, enum: [500, 1000, 2000, 5000] }
         image_urls: { type: array, items: { type: string } }
         availability: { $ref: "#/components/schemas/Availability" }
@@ -131,10 +133,11 @@ components:
         resource_type: { type: string, enum: [LOAN, DONATION], default: LOAN }
         sharing_radius_m: { type: integer, enum: [500, 1000, 2000, 5000], default: 2000 }
         lending_duration_days: { type: [integer, "null"], minimum: 1, maximum: 365 }
+        security_deposit_amount: { type: [number, "null"], minimum: 1, description: "Loans only (INR, at least 1; empty or null = no deposit). Rejected on donations." }
         location: { $ref: "#/components/schemas/LatLng" }
     ResourcePatch:
       type: object
-      description: Any subset of ResourceInput fields, plus `availability` to pause/resume.
+      description: "Any subset of ResourceInput fields, plus `availability` to pause/resume. Type, location, duration and deposit cannot change while an exchange is in progress (409)."
       properties:
         title: { type: string, maxLength: 150 }
         description: { type: string, maxLength: 2000 }
@@ -142,6 +145,7 @@ components:
         resource_type: { type: string, enum: [LOAN, DONATION] }
         sharing_radius_m: { type: integer, enum: [500, 1000, 2000, 5000] }
         lending_duration_days: { type: [integer, "null"] }
+        security_deposit_amount: { type: [number, "null"] }
         location: { $ref: "#/components/schemas/LatLng" }
         availability: { type: string, enum: [AVAILABLE, UNAVAILABLE] }
     ExchangeRequest:
@@ -155,10 +159,42 @@ components:
         approved_at: { type: [string, "null"], format: date-time }
         picked_up_at: { type: [string, "null"], format: date-time }
         returned_at: { type: [string, "null"], format: date-time }
-        security_deposit_amount: { type: [string, "null"] }
+        security_deposit_amount: { type: [string, "null"], description: "Snapshot of the listing's deposit when the request was made." }
         deposit_paid: { type: boolean }
+        status_reason: { type: [string, "null"], description: "Why the system moved the request (expired, no-show, auto-completed...)." }
+        deposit: { $ref: "#/components/schemas/DepositSummary" }
         requester: { $ref: "#/components/schemas/PublicUser" }
         resource: { $ref: "#/components/schemas/Resource" }
+    DepositSummary:
+      type: [object, "null"]
+      description: Null when the request has no deposit.
+      properties:
+        amount: { type: number }
+        status: { type: string, enum: [unpaid, held, refunded, refund_pending, split, forfeited] }
+        owner_share: { type: number }
+    Dispute:
+      type: object
+      description: A party's view of the case. The other side's identity is never included beyond the role.
+      properties:
+        id: { type: integer }
+        request_id: { type: integer }
+        kind: { type: string, enum: [NON_RETURN, DAMAGE, NOT_AS_DESCRIBED, OTHER] }
+        status: { type: string, enum: [OPEN, RESOLVED] }
+        my_role: { type: string, enum: [owner, borrower] }
+        opened_by: { type: string, enum: [owner, borrower] }
+        reason: { type: string }
+        evidence_urls: { type: array, items: { type: string } }
+        response_text: { type: [string, "null"] }
+        response_evidence_urls: { type: array, items: { type: string } }
+        responded_at: { type: [string, "null"], format: date-time }
+        response_due_at: { type: [string, "null"], format: date-time }
+        can_respond: { type: boolean }
+        can_accept: { type: boolean }
+        proposed_owner_percent: { type: [integer, "null"], minimum: 0, maximum: 100 }
+        resolution: { type: [string, "null"], enum: [ADMIN, SETTLEMENT, null] }
+        resolved_owner_percent: { type: [integer, "null"] }
+        admin_notes: { type: [string, "null"] }
+        deposit: { $ref: "#/components/schemas/DepositSummary" }
     Message:
       type: object
       properties:
@@ -559,7 +595,7 @@ paths:
   /requests:
     post:
       tags: [Requests]
-      summary: Ask to borrow (dates required for loans) or to receive a donation (verified email; 30/hour).
+      summary: Ask to borrow (dates required for loans) or to receive a donation (verified email; 30/hour). The deposit, if any, is copied from the listing; the client cannot set it.
       requestBody:
         required: true
         content:
@@ -571,7 +607,6 @@ paths:
                 resourceId: { type: integer }
                 requested_start: { type: string, format: date }
                 requested_end: { type: string, format: date }
-                security_deposit_amount: { type: number, minimum: 0 }
       responses:
         "201": { description: Created }
         "400": { $ref: "#/components/responses/Error400" }
@@ -581,7 +616,7 @@ paths:
     post:
       tags: [Requests]
       parameters: [{ $ref: "#/components/parameters/requestId" }]
-      summary: "Owner: PENDING to APPROVED. The item becomes RESERVED and competing requests SUPERSEDED."
+      summary: "Owner: PENDING to APPROVED. The item becomes RESERVED and competing requests SUPERSEDED. A PENDING request expires after REQUEST_EXPIRY_HOURS."
       responses:
         "200": { description: Request, content: { application/json: { schema: { $ref: "#/components/schemas/ExchangeRequest" } } } }
         "403": { $ref: "#/components/responses/Error403" }
@@ -599,18 +634,10 @@ paths:
     post:
       tags: [Requests]
       parameters: [{ $ref: "#/components/parameters/requestId" }]
-      summary: "Requester (PENDING or APPROVED) or owner (APPROVED): to CANCELLED."
+      summary: "Requester (PENDING or APPROVED) or owner (APPROVED): to CANCELLED. A held deposit is refunded in full."
       responses:
         "200": { description: Request }
         "403": { $ref: "#/components/responses/Error403" }
-        "409": { $ref: "#/components/responses/Error409" }
-  /requests/{requestId}/pay:
-    post:
-      tags: [Requests]
-      parameters: [{ $ref: "#/components/parameters/requestId" }]
-      summary: Requester pays the optional mock deposit after approval.
-      responses:
-        "200": { description: Paid }
         "409": { $ref: "#/components/responses/Error409" }
   /requests/{requestId}/pickup:
     post:
@@ -632,7 +659,7 @@ paths:
     post:
       tags: [Requests]
       parameters: [{ $ref: "#/components/parameters/requestId" }]
-      summary: Owner confirms the return (COMPLETED) or reports an issue (DISPUTED).
+      summary: Owner confirms the return (COMPLETED, deposit refunded in full) or reports an issue (opens a DAMAGE case, DISPUTED).
       requestBody:
         required: true
         content:
@@ -641,6 +668,125 @@ paths:
       responses:
         "200": { description: Result }
         "409": { $ref: "#/components/responses/Error409" }
+
+  /requests/{requestId}/disputes:
+    parameters: [{ $ref: "#/components/parameters/requestId" }]
+    post:
+      tags: [Requests]
+      summary: "Open a case (11/hour). Owner: after a return (DAMAGE/OTHER) or, once a loan is 3+ days overdue, a non-return claim. Borrower: while holding the item (NOT_AS_DESCRIBED/OTHER). The deposit stays held."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                kind: { type: string, enum: [NON_RETURN, DAMAGE, NOT_AS_DESCRIBED, OTHER] }
+                reason: { type: string, minLength: 10, maxLength: 2000 }
+                evidenceBase64: { type: array, maxItems: 3, items: { type: string, description: Base64 data URL of an image } }
+      responses:
+        "201": { description: Case, content: { application/json: { schema: { $ref: "#/components/schemas/Dispute" } } } }
+        "400": { $ref: "#/components/responses/Error400" }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/dispute:
+    parameters: [{ $ref: "#/components/parameters/requestId" }]
+    get:
+      tags: [Requests]
+      summary: The case on this exchange as the caller sees it (null when none). Parties only.
+      responses:
+        "200": { description: Case or null, content: { application/json: { schema: { $ref: "#/components/schemas/Dispute" } } } }
+        "403": { $ref: "#/components/responses/Error403" }
+  /disputes/{disputeId}/respond:
+    post:
+      tags: [Requests]
+      parameters: [{ name: disputeId, in: path, required: true, schema: { type: integer } }]
+      summary: The other party answers the case, with optional photos.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 3, maxLength: 2000 }
+                evidenceBase64: { type: array, maxItems: 3, items: { type: string } }
+      responses:
+        "200": { description: Case, content: { application/json: { schema: { $ref: "#/components/schemas/Dispute" } } } }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /disputes/{disputeId}/settlement:
+    post:
+      tags: [Requests]
+      parameters: [{ name: disputeId, in: path, required: true, schema: { type: integer } }]
+      summary: Propose how the deposit is split (percent to the owner). The other party can accept or counter.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [ownerPercent], properties: { ownerPercent: { type: integer, minimum: 0, maximum: 100 } } }
+      responses:
+        "200": { description: Case }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /disputes/{disputeId}/settlement/accept:
+    post:
+      tags: [Requests]
+      parameters: [{ name: disputeId, in: path, required: true, schema: { type: integer } }]
+      summary: Accept the other party's proposal. Closes the case and pays out the deposit accordingly. Cannot accept your own proposal.
+      responses:
+        "200": { description: Case }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+
+  # ---------------- Payments ----------------
+  /create-order:
+    post:
+      tags: [Payments]
+      summary: Start paying the deposit of an APPROVED request (Razorpay order). The amount comes from the request, never the client.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [requestId], properties: { requestId: { type: integer } } }
+      responses:
+        "200":
+          description: Order
+          content: { application/json: { schema: { type: object, properties: { order_id: { type: string }, amount: { type: integer, description: Paise }, currency: { type: string, example: INR } } } } }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+        "503": { description: Razorpay is not configured }
+  /verify-payment:
+    post:
+      tags: [Payments]
+      summary: Confirm a payment after the Razorpay popup. The HMAC signature is checked and Razorpay is asked to confirm the payment, amount and order before the deposit is held.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [razorpay_order_id, razorpay_payment_id, razorpay_signature, requestId]
+              properties:
+                razorpay_order_id: { type: string }
+                razorpay_payment_id: { type: string }
+                razorpay_signature: { type: string }
+                requestId: { type: integer }
+      responses:
+        "200": { description: Paid, content: { application/json: { schema: { type: object, properties: { success: { type: boolean }, message: { type: string }, request: { $ref: "#/components/schemas/ExchangeRequest" } } } } } }
+        "400": { $ref: "#/components/responses/Error400" }
+        "409": { description: The request was cancelled meanwhile; the payment is being refunded }
+  /webhooks/razorpay:
+    post:
+      tags: [Payments]
+      security: []
+      summary: "Razorpay to CREH (payment.authorized/captured, order.paid, refund.created/processed). Raw body; `X-Razorpay-Signature` is verified with RAZORPAY_WEBHOOK_SECRET. Recovers payments when the browser never called /verify-payment."
+      responses:
+        "200": { description: Handled }
+        "400": { description: Bad signature or payload }
+        "503": { description: Webhook secret not configured }
 
   # ---------------- Chat ----------------
   /requests/{requestId}/messages:
@@ -961,24 +1107,45 @@ paths:
   /disputes:
     get:
       tags: [Admin]
-      summary: Deposit disputes.
+      summary: Cases for admins, with both sides, evidence, deposit and any settlement proposal.
+      parameters: [{ name: state, in: query, schema: { type: string, enum: [open, resolved], default: open } }]
       responses:
-        "200": { description: Disputes }
+        "200": { description: Cases }
   /disputes/{disputeId}/resolve:
     post:
       tags: [Admin]
       parameters: [{ name: disputeId, in: path, required: true, schema: { type: integer } }]
-      summary: Rule on a dispute.
+      summary: "Decide a case: ownerPercent of the deposit goes to the owner, the rest is refunded to the borrower. Allowed once the response window has passed (or the other side has responded); 409 before. Audit-logged."
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [refundRequester]
+              required: [ownerPercent]
               properties:
-                refundRequester: { type: boolean }
-                adminNotes: { type: string }
+                ownerPercent: { type: integer, minimum: 0, maximum: 100, description: "0 = full refund to the borrower, 100 = owner keeps all. The legacy boolean `refundRequester` is still accepted." }
+                adminNotes: { type: string, maxLength: 2000 }
       responses:
         "200": { description: Resolved }
+        "400": { $ref: "#/components/responses/Error400" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /admin/payouts:
+    get:
+      tags: [Admin]
+      summary: "Owner shares of held deposits that are due to be paid out manually (state=pending) or already were (paid)."
+      parameters: [{ name: state, in: query, schema: { type: string, enum: [pending, paid], default: pending } }]
+      responses:
+        "200": { description: Payouts }
+  /admin/payouts/{paymentId}/paid:
+    post:
+      tags: [Admin]
+      parameters: [{ name: paymentId, in: path, required: true, schema: { type: integer } }]
+      summary: Record that the owner was paid outside the app (bank/UPI). Audit-logged.
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { note: { type: string, maxLength: 500 } } }
+      responses:
+        "200": { description: Marked }
         "409": { $ref: "#/components/responses/Error409" }

@@ -68,6 +68,23 @@ export const env = {
     RELEASE: process.env.RELEASE || "",
     RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID || "",
     RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET || "",
+    // Secret configured on the Razorpay webhook (Dashboard > Webhooks). Without it the webhook endpoint is disabled.
+    RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET || "",
+    // ---- Deposits & exchange timeouts (the system ends stuck exchanges so money is never held forever) ----
+    // PENDING requests the owner never answers expire after this many hours.
+    REQUEST_EXPIRY_HOURS: parseFloat(process.env.REQUEST_EXPIRY_HOURS || "72"),
+    // An approved request with an unpaid deposit is cancelled after this many hours.
+    PAYMENT_WINDOW_HOURS: parseFloat(process.env.PAYMENT_WINDOW_HOURS || "48"),
+    // An approved request with no handover is cancelled (deposit refunded) this many hours after the requested
+    // start date; without a start date (donations) it is cancelled this many days after approval.
+    NO_SHOW_GRACE_HOURS: parseFloat(process.env.NO_SHOW_GRACE_HOURS || "48"),
+    APPROVED_PICKUP_DAYS: parseInt(process.env.APPROVED_PICKUP_DAYS || "7", 10),
+    // If the owner neither confirms nor disputes a return within this many hours it completes automatically.
+    OWNER_REVIEW_WINDOW_HOURS: parseFloat(process.env.OWNER_REVIEW_WINDOW_HOURS || "72"),
+    // The owner may claim a non-return once the loan is this many days overdue.
+    NON_RETURN_CLAIM_DAYS: parseInt(process.env.NON_RETURN_CLAIM_DAYS || "3", 10),
+    // The other party of a dispute has this many hours to respond before an admin may decide.
+    DISPUTE_RESPONSE_HOURS: parseFloat(process.env.DISPUTE_RESPONSE_HOURS || "48"),
 };
 
 export const isProd = env.NODE_ENV === "production";

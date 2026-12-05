@@ -6,6 +6,7 @@ import { env } from "../config/env";
 import { logger } from "../lib/logger";
 import { markOverdueRequests } from "./requestService";
 import { notify, requeuePendingEmails } from "./notificationService";
+import { runLifecycleSweep } from "./lifecycleService";
 
 const DAY_MS = 86_400_000;
 const MAX_OVERDUE_REMINDER_DAYS = 14;
@@ -103,6 +104,7 @@ export const runReminderSweep = async (now: Date = new Date()) => {
     }
 
     await remindOverdue(now);
+    await runLifecycleSweep(); // expire stale requests, auto-cancel no-shows, auto-complete silent returns, retry refunds
     const requeued = await requeuePendingEmails();
     logger.info({ overdue: overdueIds.length, dueSoon: soon.length, requeuedEmails: requeued }, "Reminder sweep done");
 };

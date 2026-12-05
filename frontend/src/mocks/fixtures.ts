@@ -1,4 +1,4 @@
-import type { Dispute, DiscoveryResponse, DiscoverySort, ExchangeRequest, Resource } from "../types";
+import type { AdminDispute, DiscoveryResponse, DiscoverySort, ExchangeRequest, Resource } from "../types";
 
 // Demo data only. Never contains real user data. Typed against the API response types.
 
@@ -14,6 +14,7 @@ export const mockResources = (): Resource[] => [
     description: "Hardly used power drill, perfect for home projects.",
     is_donation: false,
     lending_duration_days: 7,
+    security_deposit_amount: 500,
     location: { coordinates: [-122.41, 37.79] },
     owner: { id: 9001, name: "Alice", reputation: 4.8 },
   },
@@ -28,6 +29,7 @@ export const mockResources = (): Resource[] => [
     description: "Waterproof tent, great for weekend trips.",
     is_donation: false,
     lending_duration_days: 14,
+    security_deposit_amount: null,
     location: { coordinates: [-122.39, 37.81] },
     owner: { id: 9002, name: "Bob", reputation: 5.0 },
   },
@@ -42,6 +44,7 @@ export const mockResources = (): Resource[] => [
     description: "Perfect for garage sales or community events. Free to borrow.",
     is_donation: true,
     lending_duration_days: 2,
+    security_deposit_amount: null,
     location: { coordinates: [-122.43, 37.77] },
     owner: { id: 9001, name: "Alice", reputation: 4.8 },
   },
@@ -99,8 +102,10 @@ export const mockRequests = (userId: number, userName: string): ExchangeRequest[
     {
       id: 9001,
       status: "APPROVED",
-      security_deposit_amount: 50,
+      security_deposit_amount: 500,
       deposit_paid: false,
+      deposit: { amount: 500, status: "unpaid", refunded: 0, refund_due: 0, owner_share: 0, owner_paid_out: false },
+      status_reason: null,
       ...mockDates(1, 4),
       created_at: now(),
       resource: drill,
@@ -111,6 +116,8 @@ export const mockRequests = (userId: number, userName: string): ExchangeRequest[
       status: "PENDING",
       security_deposit_amount: null,
       deposit_paid: false,
+      deposit: null,
+      status_reason: null,
       ...mockDates(2, 5),
       created_at: now(),
       resource: { ...tent, owner: { id: userId, name: userName } },
@@ -119,17 +126,31 @@ export const mockRequests = (userId: number, userName: string): ExchangeRequest[
   ];
 };
 
-export const mockDisputes = (): Dispute[] => {
-  const [req] = mockRequests(9010, "Demo Owner");
-  return [
-    {
-      id: 9001,
-      reason: "Item returned with a cracked handle.",
-      status: "OPEN",
-      admin_notes: null,
-      created_at: now(),
-      request: { ...req, status: "DISPUTED" },
-      raised_by: { id: 9001, name: "Alice", email: "alice@example.com" },
-    },
-  ];
-};
+export const mockDisputes = (): AdminDispute[] => [
+  {
+    id: 9001,
+    kind: "DAMAGE",
+    reason: "Item returned with a cracked handle.",
+    evidence_urls: [],
+    status: "OPEN",
+    created_at: now(),
+    response_due_at: null,
+    response_text: "It was already cracked when I picked it up.",
+    response_evidence_urls: [],
+    responded_at: now(),
+    proposed_owner_percent: null,
+    proposed_by_id: null,
+    resolved_owner_percent: null,
+    resolution: null,
+    resolved_at: null,
+    admin_notes: null,
+    raised_by: { id: 9001, name: "Alice", role: "owner" },
+    request: { id: 9001, status: "DISPUTED", due_date: null, returned_at: now() },
+    resource: { id: 101, title: "DeWalt Power Drill" },
+    owner: { id: 9001, name: "Alice" },
+    borrower: { id: 9010, name: "Demo Borrower" },
+    deposit: { amount: 500, status: "held", refunded: 0, refund_due: 0, owner_share: 0, owner_paid_out: false },
+    awaiting_response: false,
+    can_decide: true,
+  },
+];

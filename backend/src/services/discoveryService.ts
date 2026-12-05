@@ -35,7 +35,7 @@ export const searchNearby = async (p: DiscoveryParams) => {
 
     const rows: any[] = await AppDataSource.query(
         `SELECT r.id, r.title, r.description, r.category, r.resource_type, r.is_donation, r.lending_duration_days,
-                r.sharing_radius_m, r.image_urls, r.availability, r.created_at,
+                r.sharing_radius_m, r.image_urls, r.availability, r.created_at, r.security_deposit_amount,
                 ST_X(r.location::geometry) AS lng, ST_Y(r.location::geometry) AS lat,
                 ST_Distance(r.location, ${origin}) AS distance_m,
                 u.id AS owner_id, u.name AS owner_name, u.reputation_score AS owner_reputation,
@@ -64,6 +64,7 @@ export const searchNearby = async (p: DiscoveryParams) => {
         is_donation: r.is_donation,
         lending_duration_days: r.lending_duration_days,
         sharing_radius_m: r.sharing_radius_m,
+        security_deposit_amount: r.security_deposit_amount === null ? null : Number(r.security_deposit_amount),
         image_urls: r.image_urls,
         availability: r.availability,
         created_at: r.created_at,

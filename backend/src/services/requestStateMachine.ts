@@ -8,7 +8,12 @@ import { conflict, forbidden } from "../lib/errors";
 //      |  \--cancel--> CANCELLED    |   \--(donation)--> COMPLETED
 //      \--(another approved)--> SUPERSEDED               \--(past due_date)--> OVERDUE --return--> RETURNED_PENDING_REVIEW
 //
-// Deposit/dispute stays an optional layer (D-001): a request with no deposit simply never pays one.
+// Nothing waits forever (system actor, see services/lifecycleService.ts):
+//   PENDING --(no answer)--> EXPIRED      APPROVED --(unpaid / no pickup)--> CANCELLED (deposit refunded)
+//   RETURNED_PENDING_REVIEW --(owner silent)--> COMPLETED (deposit refunded)
+// Either party can open a dispute: the owner after a return or once a loan is overdue (non-return), the borrower
+// while holding the item. Resolution (admin decision or accepted settlement) moves the deposit: see paymentService.
+// A request with no deposit simply never pays one.
 
 export type Actor = "owner" | "requester" | "admin" | "system";
 
@@ -23,7 +28,12 @@ export type Action =
     | "report_issue"
     | "resolve_refund"
     | "resolve_to_owner"
-    | "mark_overdue";
+    | "mark_overdue"
+    | "expire"
+    | "auto_cancel"
+    | "auto_complete"
+    | "claim_non_return"
+    | "report_issue_borrower";
 
 interface Rule {
     action: Action;
@@ -42,9 +52,17 @@ export const RULES: Rule[] = [
     { action: "return", actor: "requester", from: [S.ACTIVE, S.OVERDUE], to: S.RETURNED_PENDING_REVIEW },
     { action: "confirm_return", actor: "owner", from: [S.RETURNED_PENDING_REVIEW], to: S.COMPLETED },
     { action: "report_issue", actor: "owner", from: [S.RETURNED_PENDING_REVIEW], to: S.DISPUTED },
+    { action: "claim_non_return", actor: "owner", from: [S.OVERDUE], to: S.DISPUTED },
+    { action: "report_issue_borrower", actor: "requester", from: [S.ACTIVE, S.OVERDUE], to: S.DISPUTED },
     { action: "resolve_refund", actor: "admin", from: [S.DISPUTED], to: S.RESOLVED_REFUNDED },
     { action: "resolve_to_owner", actor: "admin", from: [S.DISPUTED], to: S.RESOLVED_PAID_TO_OWNER },
+    // An accepted settlement resolves the case without an admin.
+    { action: "resolve_refund", actor: "system", from: [S.DISPUTED], to: S.RESOLVED_REFUNDED },
+    { action: "resolve_to_owner", actor: "system", from: [S.DISPUTED], to: S.RESOLVED_PAID_TO_OWNER },
     { action: "mark_overdue", actor: "system", from: [S.ACTIVE], to: S.OVERDUE },
+    { action: "expire", actor: "system", from: [S.PENDING], to: S.EXPIRED },
+    { action: "auto_cancel", actor: "system", from: [S.APPROVED], to: S.CANCELLED },
+    { action: "auto_complete", actor: "system", from: [S.RETURNED_PENDING_REVIEW], to: S.COMPLETED },
 ];
 
 // Statuses in which an exchange occupies the item (at most one request per item may be in one of these).
@@ -54,6 +72,7 @@ export const OCCUPYING: S[] = [S.APPROVED, S.ACTIVE, S.OVERDUE, S.RETURNED_PENDI
 export const TERMINAL: S[] = [
     S.REJECTED,
     S.CANCELLED,
+    S.EXPIRED,
     S.SUPERSEDED,
     S.COMPLETED,
     S.RESOLVED_REFUNDED,

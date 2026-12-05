@@ -14,6 +14,7 @@ import { errorHandler, notFoundHandler } from "./middleware/errorHandler";
 import { captureError, flushErrorTracking, initErrorTracking } from "./lib/errorTracking";
 import { closeQueues } from "./queue/queues";
 import { warmCache } from "./lib/cache";
+import { razorpayWebhook } from "./controllers/PaymentController";
 
 initErrorTracking("api");
 
@@ -42,9 +43,19 @@ app.use(
     })
 );
 app.use(cors({ origin: env.CORS_ORIGIN, maxAge: 600 }));
+// Razorpay webhook: the signature covers the exact bytes, so this route gets the raw body (before any JSON parser)
+// and sits outside the user-facing router and its per-client limits.
+app.post("/api/webhooks/razorpay", express.raw({ type: "*/*", limit: "100kb" }), razorpayWebhook);
+
 // Body size (P8-02): only the routes that accept base64 images (avatar, listing photos, chat) get the large
 // limit; everything else is capped at 100 kB.
-const IMAGE_BODY_ROUTES = [/^\/api\/users\/me\/?$/, /^\/api\/resources\/\d+\/images\/?$/, /^\/api\/requests\/\d+\/messages\/?$/];
+const IMAGE_BODY_ROUTES = [
+    /^\/api\/users\/me\/?$/,
+    /^\/api\/resources\/\d+\/images\/?$/,
+    /^\/api\/requests\/\d+\/messages\/?$/,
+    /^\/api\/requests\/\d+\/disputes\/?$/, // evidence photos
+    /^\/api\/disputes\/\d+\/respond\/?$/,
+];
 const largeJson = express.json({ limit: "12mb" });
 const smallJson = express.json({ limit: "100kb" });
 app.use((req, res, next) => (IMAGE_BODY_ROUTES.some((r) => r.test(req.path)) ? largeJson : smallJson)(req, res, next));

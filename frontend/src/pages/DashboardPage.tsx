@@ -31,12 +31,15 @@ import DemoBadge from "../components/DemoBadge";
 import { isAdmin as hasAdminRole, useAuthStore } from "../stores/authStore";
 import { Link, useNavigate } from "react-router-dom";
 import ChatModal from "../components/ChatModal";
+import DisputeModal from "../components/DisputeModal";
+import DisputePanel from "../components/DisputePanel";
 import ReviewModal from "../components/ReviewModal";
 import { BadgeChip, ReputationLine } from "../components/ReputationBadges";
 import { mockPendingReviews, mockReputation } from "../mocks/trust";
 import type { PendingReview, Reputation } from "../types";
 import ResourceFormModal from "../components/ResourceFormModal";
 import { categoryLabel, imageSrc, radiusLabel } from "../lib/resourceMeta";
+import { depositOf, inr } from "../lib/money";
 
 type Tab = "borrowing" | "lending" | "items";
 
@@ -46,6 +49,9 @@ const statusStyle: Record<string, { label: string; cls: string }> = {
   ACTIVE: { label: "In use", cls: "bg-emerald-100 text-emerald-900" },
   OVERDUE: { label: "Overdue", cls: "bg-red-100 text-red-800" },
   CANCELLED: { label: "Cancelled", cls: "bg-slate-100 text-slate-600" },
+  EXPIRED: { label: "Expired · no answer", cls: "bg-slate-100 text-slate-600" },
+  RESOLVED_REFUNDED: { label: "Resolved · deposit refunded", cls: "bg-slate-100 text-slate-700" },
+  RESOLVED_PAID_TO_OWNER: { label: "Resolved · owner awarded", cls: "bg-slate-100 text-slate-700" },
   SUPERSEDED: { label: "Item went to someone else", cls: "bg-slate-100 text-slate-600" },
   RETURNED_PENDING_REVIEW: { label: "Returned · in review", cls: "bg-violet-100 text-violet-900" },
   COMPLETED: { label: "Completed", cls: "bg-slate-100 text-slate-700" },
@@ -57,7 +63,34 @@ const fmtDate = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }) : "";
 
 // Who has to act next (drives the "needs your action" counter).
-const hasUnpaidDeposit = (r: any) => Number(r.security_deposit_amount) > 0 && !r.deposit_paid;
+const hasUnpaidDeposit = (r: any) => depositOf(r.security_deposit_amount) > 0 && !r.deposit_paid;
+
+// The owner may claim a non-return this many days after the due date (mirrors the server's NON_RETURN_CLAIM_DAYS default).
+const NON_RETURN_CLAIM_DAYS = 3;
+const claimableFrom = (r: any) => (r.due_date ? new Date(r.due_date).getTime() + NON_RETURN_CLAIM_DAYS * 86_400_000 : Infinity);
+
+// One short line about where the deposit stands.
+const depositLine = (r: any): string => {
+  const d = r.deposit;
+  const amount = inr(r.security_deposit_amount);
+  if (!d) return `${amount} deposit${r.deposit_paid ? " · paid" : " · unpaid"}`;
+  switch (d.status) {
+    case "unpaid":
+      return `${amount} deposit · unpaid`;
+    case "held":
+      return `${amount} deposit · held until the item is back`;
+    case "refund_pending":
+      return `${amount} deposit · refund on its way`;
+    case "refunded":
+      return `${amount} deposit · refunded`;
+    case "split":
+      return `${amount} deposit · ${inr(d.owner_share)} to owner, ${inr(d.amount - d.owner_share)} refunded`;
+    case "forfeited":
+      return `${amount} deposit · kept by the owner`;
+    default:
+      return `${amount} deposit`;
+  }
+};
 const borrowerActs = (r: any) =>
   (r.status === "APPROVED" && hasUnpaidDeposit(r)) || r.status === "ACTIVE" || r.status === "OVERDUE";
 const ownerActs = (r: any) =>
@@ -72,9 +105,6 @@ function StatusPill({ status }: { status: string }) {
   const { label, cls } = prettyStatus(status);
   return <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${cls}`}>{label}</span>;
 }
-
-const inputCls =
-  "w-full rounded-xl bg-white px-4 py-3 text-[15px] ring-1 ring-ink/15 transition placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600";
 
 export default function DashboardPage() {
   const navigate = useNavigate();
@@ -92,8 +122,8 @@ export default function DashboardPage() {
   const [activeChat, setActiveChat] = useState<any>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
-  const [reporting, setReporting] = useState<number | null>(null);
-  const [reportReason, setReportReason] = useState("");
+  const [openingCase, setOpeningCase] = useState<{ req: any; role: "owner" | "borrower" } | null>(null);
+  const [viewingCase, setViewingCase] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     if (!userId) return;
@@ -189,13 +219,8 @@ export default function DashboardPage() {
 
     setBusyId(req.id);
     try {
-      const amountPaise = Math.round(Number(req.security_deposit_amount) * 100);
-      const { data: order } = await api.post("/create-order", {
-        amount: amountPaise,
-        currency: "INR",
-        receipt: `req_${req.id}`,
-        requestId: req.id,
-      });
+      // The server decides the amount: it is the owner's deposit on the listing, never a number from the browser.
+      const { data: order } = await api.post("/create-order", { requestId: req.id });
 
       const rzp = new window.Razorpay({
         key,
@@ -209,7 +234,7 @@ export default function DashboardPage() {
           try {
             await api.post("/verify-payment", { ...response, requestId: req.id });
             await load();
-            setToast({ text: "Deposit paid. Your escrow is secured.", tone: "ok" });
+            setToast({ text: "Deposit paid. It is held safely and refunded when the item is back.", tone: "ok" });
           } catch (err) {
             setToast({ text: apiError(err, "Payment verification failed."), tone: "err" });
           } finally {
@@ -236,14 +261,12 @@ export default function DashboardPage() {
     }
   };
   const handleReturn = (id: number) => act(id, "return", "Marked as returned. The owner will review it.");
-  const handleConfirmOk = (id: number) => act(id, "review-return", "Return confirmed. Deposit released.", { isOk: true, reason: "" });
+  const handleConfirmOk = (id: number) => act(id, "review-return", "Return confirmed. The deposit is being refunded to the borrower.", { isOk: true, reason: "" });
 
-  const submitReport = async () => {
-    if (reporting === null || !reportReason.trim()) return;
-    const id = reporting;
-    setReporting(null);
-    await act(id, "review-return", "Issue reported. Our team will take a look.", { isOk: false, reason: reportReason.trim() });
-    setReportReason("");
+  const caseOpened = async (message: string) => {
+    setOpeningCase(null);
+    await load();
+    setToast({ text: message, tone: "ok" });
   };
 
   const closeForm = () => {
@@ -307,8 +330,10 @@ export default function DashboardPage() {
 
   const RequestCard = ({ req, role }: { req: any; role: "borrower" | "owner" }) => {
     const busy = busyId === req.id;
-    const chatOk = !["PENDING", "REJECTED", "CANCELLED", "SUPERSEDED"].includes(req.status);
-    const hasDeposit = Number(req.security_deposit_amount) > 0;
+    const chatOk = !["PENDING", "REJECTED", "CANCELLED", "SUPERSEDED", "EXPIRED"].includes(req.status);
+    const hasDeposit = depositOf(req.security_deposit_amount) > 0;
+    const hasCase = ["DISPUTED", "RESOLVED_REFUNDED", "RESOLVED_PAID_TO_OWNER"].includes(req.status);
+    const claimable = Date.now() >= claimableFrom(req);
     const isDonation = !!req.resource.is_donation;
     const coords: [number, number] | undefined = req.resource.location?.coordinates;
     const showPickup =
@@ -345,8 +370,7 @@ export default function DashboardPage() {
             )}
             {hasDeposit && (
               <span className="flex items-center gap-1.5">
-                <CreditCard className="size-4 text-emerald-700" /> ${Number(req.security_deposit_amount)} deposit
-                {req.deposit_paid ? " · paid" : " · unpaid"}
+                <CreditCard className="size-4 text-emerald-700" /> {depositLine(req)}
               </span>
             )}
             {showPickup && (
@@ -362,7 +386,26 @@ export default function DashboardPage() {
           </div>
         )}
 
+        {req.status_reason && ["CANCELLED", "EXPIRED"].includes(req.status) && (
+          <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600">{req.status_reason}.</p>
+        )}
+        {role === "borrower" && req.status === "APPROVED" && hasUnpaidDeposit(req) && (
+          <p className="mt-3 rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-950">
+            Pay the {inr(req.security_deposit_amount)} deposit to secure this item. It is refunded when you return it. Unpaid approvals are cancelled automatically after a couple of days.
+          </p>
+        )}
+        {role === "owner" && req.status === "RETURNED_PENDING_REVIEW" && (
+          <p className="mt-3 rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-950">
+            Confirm the item is fine or report a problem. If you do neither within 3 days it completes automatically and the deposit goes back to the borrower.
+          </p>
+        )}
+
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-ink/5 pt-4">
+          {hasCase && (
+            <button onClick={() => setViewingCase(req.id)} className={btnGhost}>
+              <ShieldAlert className="size-4" /> {req.status === "DISPUTED" ? "View case" : "Case outcome"}
+            </button>
+          )}
           {pendingByRequest.has(req.id) && (
             <button onClick={() => setReviewing(pendingByRequest.get(req.id)!)} className={btnPrimary}>
               <Star className="size-4" /> Leave a review
@@ -381,7 +424,16 @@ export default function DashboardPage() {
           {role === "borrower" && req.status === "APPROVED" && hasDeposit && !req.deposit_paid && (
             <button disabled={busy} onClick={() => handlePay(req)} className={btnPrimary}>
               {busy ? <Loader2 className="size-4 animate-spin" /> : <CreditCard className="size-4" />}
-              Pay deposit (${Number(req.security_deposit_amount)})
+              Pay deposit ({inr(req.security_deposit_amount)})
+            </button>
+          )}
+          {role === "borrower" && (req.status === "ACTIVE" || req.status === "OVERDUE") && (
+            <button
+              disabled={busy}
+              onClick={() => setOpeningCase({ req, role: "borrower" })}
+              className="flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-red-700 ring-1 ring-red-200 transition hover:bg-red-50"
+            >
+              <AlertTriangle className="size-4" /> Report a problem
             </button>
           )}
           {role === "borrower" && (req.status === "ACTIVE" || req.status === "OVERDUE") && (
@@ -416,14 +468,21 @@ export default function DashboardPage() {
               </button>
             </>
           )}
+          {role === "owner" && req.status === "OVERDUE" && (
+            <button
+              disabled={busy || !claimable}
+              onClick={() => setOpeningCase({ req, role: "owner" })}
+              title={claimable ? undefined : `You can claim a non-return ${NON_RETURN_CLAIM_DAYS} days after the due date`}
+              className="flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-red-700 ring-1 ring-red-200 transition hover:bg-red-50 disabled:opacity-50"
+            >
+              <AlertTriangle className="size-4" /> Claim non-return
+            </button>
+          )}
           {role === "owner" && req.status === "RETURNED_PENDING_REVIEW" && (
             <>
               <button
                 disabled={busy}
-                onClick={() => {
-                  setReporting(req.id);
-                  setReportReason("");
-                }}
+                onClick={() => setOpeningCase({ req, role: "owner" })}
                 className="flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-red-700 ring-1 ring-red-200 transition hover:bg-red-50"
               >
                 <AlertTriangle className="size-4" /> Report issue
@@ -589,6 +648,11 @@ export default function DashboardPage() {
                           {res.is_donation ? "Donation" : `${res.lending_duration_days} days`} · {radiusLabel(res.sharing_radius_m)}
                         </span>
                       </div>
+                      {depositOf(res.security_deposit_amount) > 0 && (
+                        <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                          <CreditCard className="size-3.5 text-emerald-700" /> {inr(res.security_deposit_amount)} refundable deposit
+                        </p>
+                      )}
                       <div className="mt-4 flex gap-2 border-t border-ink/5 pt-4">
                         <button onClick={() => setEditing(res)} disabled={busy} className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-3 py-2 text-sm font-bold ring-1 ring-ink/15 transition hover:ring-emerald-600 disabled:opacity-60">
                           <Pencil className="size-3.5" /> Edit
@@ -625,32 +689,28 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Report issue dialog */}
-      {reporting !== null && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-ink/50 p-4 backdrop-blur-sm" onClick={() => setReporting(null)}>
-          <div role="dialog" aria-modal="true" aria-label="Report an issue" onClick={(e) => e.stopPropagation()} className="rise w-full max-w-md rounded-3xl bg-cream p-7 shadow-[0_40px_80px_-20px_rgba(11,42,34,0.6)]">
-            <h2 className="text-2xl font-extrabold tracking-tight">Report an issue</h2>
-            <p className="mt-1 text-sm text-slate-600">Describe any damage or missing parts. The deposit stays held while we review.</p>
-            <textarea
-              autoFocus
-              value={reportReason}
-              onChange={(e) => setReportReason(e.target.value)}
-              rows={4}
-              placeholder="e.g. The drill bit case is missing"
-              className={`${inputCls} mt-4`}
-            />
-            <div className="mt-5 flex justify-end gap-3">
-              <button onClick={() => setReporting(null)} className={btnGhost}>Cancel</button>
-              <button
-                onClick={submitReport}
-                disabled={!reportReason.trim()}
-                className="rounded-full bg-red-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-red-700 disabled:opacity-50"
-              >
-                Submit report
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Open a case (either party) */}
+      {openingCase && (
+        <DisputeModal
+          requestId={openingCase.req.id}
+          title={openingCase.req.resource.title}
+          role={openingCase.role}
+          overdue={openingCase.role === "owner" && openingCase.req.status === "OVERDUE"}
+          onClose={() => setOpeningCase(null)}
+          onDone={caseOpened}
+        />
+      )}
+
+      {/* The case: both sides, the deposit, and the settlement */}
+      {viewingCase !== null && (
+        <DisputePanel
+          requestId={viewingCase}
+          onClose={() => setViewingCase(null)}
+          onChanged={async (message) => {
+            await load();
+            if (message) setToast({ text: message, tone: "ok" });
+          }}
+        />
       )}
 
       {/* Create / edit item */}

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ReportReason, ReportStatus, ReportTargetType } from "../entity/Report";
 import { VerificationStatus } from "../entity/User";
 import { ResourceAvailability, ResourceCategory, ResourceType, SHARING_RADII_M } from "../entity/Resource";
+import { DisputeKind } from "../entity/Dispute";
 
 const id = z.coerce.number().int().positive();
 const imageData = z.string().max(12 * 1024 * 1024);
@@ -95,15 +96,30 @@ export const discoveryQuerySchema = z.object({
     offset: z.coerce.number().int().min(0).max(10000).default(0),
 });
 
-export const createResourceSchema = z.object({
-    title: z.string().trim().min(1).max(150),
-    description: z.string().trim().min(1).max(2000),
-    category,
-    resource_type: z.enum(ResourceType).default(ResourceType.LOAN),
-    sharing_radius_m: radiusM.default(2000),
-    lending_duration_days: duration.nullish().transform((v) => v ?? undefined),
-    location: lngLat,
-});
+// Refundable security deposit in INR, set by the owner on a loan listing. Empty / 0 = no deposit. Razorpay needs >= ₹1.
+const deposit = z.coerce
+    .number()
+    .min(0)
+    .max(100000)
+    .refine((v) => v === 0 || v >= 1, "A deposit must be at least ₹1")
+    .nullish()
+    .transform((v) => (v ? Math.round(v * 100) / 100 : null));
+
+export const createResourceSchema = z
+    .object({
+        title: z.string().trim().min(1).max(150),
+        description: z.string().trim().min(1).max(2000),
+        category,
+        resource_type: z.enum(ResourceType).default(ResourceType.LOAN),
+        sharing_radius_m: radiusM.default(2000),
+        lending_duration_days: duration.nullish().transform((v) => v ?? undefined),
+        security_deposit_amount: deposit,
+        location: lngLat,
+    })
+    .refine((v) => v.resource_type === ResourceType.LOAN || v.security_deposit_amount === null, {
+        message: "Donations cannot have a deposit",
+        path: ["security_deposit_amount"],
+    });
 
 // Owner edit. `availability` only toggles pause/resume; RESERVED/BORROWED are driven by the request flow.
 export const updateResourceSchema = z
@@ -114,6 +130,7 @@ export const updateResourceSchema = z
         resource_type: z.enum(ResourceType),
         sharing_radius_m: radiusM,
         lending_duration_days: duration.nullable(),
+        security_deposit_amount: deposit,
         location: lngLat,
         availability: z.enum(["AVAILABLE", "UNAVAILABLE"]),
     })
@@ -139,7 +156,6 @@ export const createRequestSchema = z
         resourceId: id,
         requested_start: z.coerce.date().optional(),
         requested_end: z.coerce.date().optional(),
-        security_deposit_amount: z.coerce.number().min(0).max(100000).optional(),
     })
     .refine((v) => !v.requested_start || !v.requested_end || v.requested_end >= v.requested_start, {
         message: "requested_end must be on or after requested_start",
@@ -151,28 +167,42 @@ export const ownerReviewSchema = z.object({
     reason: z.string().trim().max(1000).optional(),
 });
 
-export const resolveDisputeSchema = z.object({
-    refundRequester: z.boolean(),
-    adminNotes: z.string().trim().max(2000).optional(),
+// ---- Disputes ----
+const evidenceImages = z.array(imageData).max(3).optional();
+export const openDisputeSchema = z.object({
+    kind: z.enum(DisputeKind).optional(),
+    reason: z.string().trim().min(10, "Describe what happened (10+ characters)").max(2000),
+    evidenceBase64: evidenceImages,
 });
+export const respondDisputeSchema = z.object({
+    text: z.string().trim().min(3, "Write your side of the story").max(2000),
+    evidenceBase64: evidenceImages,
+});
+const ownerPercent = z.coerce.number().int().min(0).max(100);
+export const settlementSchema = z.object({ ownerPercent });
+// Admin decision: the share of the deposit the OWNER receives (0 = full refund to the borrower, 100 = owner keeps it).
+// `refundRequester` is the old boolean form (true = 0, false = 100).
+export const resolveDisputeSchema = z
+    .object({
+        ownerPercent: ownerPercent.optional(),
+        refundRequester: z.boolean().optional(),
+        adminNotes: z.string().trim().max(2000).optional(),
+    })
+    .refine((v) => v.ownerPercent !== undefined || v.refundRequester !== undefined, { message: "Provide ownerPercent" })
+    .transform((v) => ({ ownerPercent: v.ownerPercent ?? (v.refundRequester ? 0 : 100), adminNotes: v.adminNotes }));
+export const disputesQuerySchema = z.object({ state: z.enum(["open", "resolved"]).default("open") });
+export const payoutsQuerySchema = z.object({ state: z.enum(["pending", "paid"]).default("pending") });
+export const payoutPaidSchema = z.object({ note: z.string().trim().max(500).optional() });
 
 // ---- Payments (Razorpay) ----
-export const createOrderSchema = z
-    .object({
-        amount: z.coerce.number().int().min(100, "Amount must be at least 100 paise").optional(),
-        currency: z.string().trim().min(3).max(3).default("INR"),
-        receipt: z.string().trim().max(40).optional(),
-        requestId: id.optional(),
-    })
-    .refine((v) => v.amount !== undefined || v.requestId !== undefined, {
-        message: "Provide either amount (in paise) or requestId",
-    });
+// The amount is never client-supplied: it is the deposit on the request (set by the owner on the listing).
+export const createOrderSchema = z.object({ requestId: id });
 
 export const verifyPaymentSchema = z.object({
     razorpay_order_id: z.string().trim().min(1, "razorpay_order_id is required"),
     razorpay_payment_id: z.string().trim().min(1, "razorpay_payment_id is required"),
     razorpay_signature: z.string().trim().min(1, "razorpay_signature is required"),
-    requestId: id.optional(),
+    requestId: id,
 });
 
 // ---- Reviews ----

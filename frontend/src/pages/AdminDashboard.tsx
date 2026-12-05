@@ -13,31 +13,40 @@ import {
   Loader2,
   AlertTriangle,
   Scale,
-  Undo2,
-  HandCoins,
   Inbox,
   Quote,
   CircleCheck,
+  Clock,
+  Wallet,
 } from "lucide-react";
 import ChatModal from "../components/ChatModal";
+import { Evidence, splitText } from "../components/DisputePanel";
+import { kindLabel } from "../components/DisputeModal";
+import { inr } from "../lib/money";
+import type { AdminDispute, Payout } from "../types";
 
-type Filter = "OPEN" | "RESOLVED" | "ALL";
+type Filter = "OPEN" | "RESOLVED" | "PAYOUTS";
 
-const person = (p?: { name?: string; email?: string }) => (
-  <>
-    <span className="font-semibold">{p?.name ?? "Unknown"}</span>
-    {p?.email && <span className="block truncate text-xs text-slate-500">{p.email}</span>}
-  </>
-);
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
+
+const QUICK_SPLITS = [
+  { label: "Full refund to borrower", value: 0 },
+  { label: "Split 50 / 50", value: 50 },
+  { label: "Owner keeps the deposit", value: 100 },
+];
 
 export default function AdminDashboard() {
-  const [disputes, setDisputes] = useState<any[]>([]);
+  const [disputes, setDisputes] = useState<AdminDispute[]>([]);
+  const [payouts, setPayouts] = useState<Payout[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>("OPEN");
   const [activeChat, setActiveChat] = useState<any>(null);
-  const [ruling, setRuling] = useState<{ dispute: any; refundRequester: boolean } | null>(null);
+  const [ruling, setRuling] = useState<AdminDispute | null>(null);
+  const [percent, setPercent] = useState(0);
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [paying, setPaying] = useState<Payout | null>(null);
+  const [payNote, setPayNote] = useState("");
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const user = useAuthStore((st) => st.user);
@@ -46,8 +55,19 @@ export default function AdminDashboard() {
 
   const load = useCallback(async () => {
     try {
-      const res = await withMockFallback(async () => (await api.get("/disputes")).data as any[], mockDisputes);
-      setDisputes(res.data);
+      const res = await withMockFallback(
+        async () => {
+          const [open, resolved, pending] = await Promise.all([
+            api.get<AdminDispute[]>("/disputes", { params: { state: "open" } }),
+            api.get<AdminDispute[]>("/disputes", { params: { state: "resolved" } }),
+            api.get<Payout[]>("/admin/payouts", { params: { state: "pending" } }),
+          ]);
+          return { disputes: [...open.data, ...resolved.data], payouts: pending.data };
+        },
+        () => ({ disputes: mockDisputes(), payouts: [] as Payout[] })
+      );
+      setDisputes(res.data.disputes);
+      setPayouts(res.data.payouts);
       setIsMock(res.isMock);
     } catch (e) {
       console.error(e);
@@ -81,8 +101,10 @@ export default function AdminDashboard() {
     );
   }
 
-  const openRuling = (dispute: any, refundRequester: boolean) => {
-    setRuling({ dispute, refundRequester });
+  const openRuling = (dispute: AdminDispute) => {
+    setRuling(dispute);
+    // Start from what the parties themselves proposed, otherwise a full refund.
+    setPercent(dispute.proposed_owner_percent ?? 0);
     setNotes("");
     setError("");
   };
@@ -92,15 +114,28 @@ export default function AdminDashboard() {
     setSubmitting(true);
     setError("");
     try {
-      await api.post(`/disputes/${ruling.dispute.id}/resolve`, {
-        refundRequester: ruling.refundRequester,
-        adminNotes: notes.trim(),
-      });
+      await api.post(`/disputes/${ruling.id}/resolve`, { ownerPercent: percent, adminNotes: notes.trim() });
       setRuling(null);
       await load();
-      setToast(`Dispute #${ruling.dispute.id} resolved.`);
+      setToast(`Case #${ruling.id} resolved.`);
     } catch (e) {
-      setError(apiError(e, "We couldn’t resolve this dispute. Please try again."));
+      setError(apiError(e, "We couldn’t resolve this case. Please try again."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleMarkPaid = async () => {
+    if (!paying) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      await api.post(`/admin/payouts/${paying.payment_id}/paid`, { note: payNote.trim() || undefined });
+      setPaying(null);
+      await load();
+      setToast("Marked as paid out.");
+    } catch (e) {
+      setError(apiError(e, "Couldn’t update the payout."));
     } finally {
       setSubmitting(false);
     }
@@ -108,13 +143,19 @@ export default function AdminDashboard() {
 
   const open = disputes.filter((d) => d.status === "OPEN");
   const resolved = disputes.filter((d) => d.status === "RESOLVED");
-  const shown = filter === "OPEN" ? open : filter === "RESOLVED" ? resolved : disputes;
+  const shown = filter === "OPEN" ? open : resolved;
 
   const tabs: { id: Filter; label: string; count: number }[] = [
     { id: "OPEN", label: "Open", count: open.length },
     { id: "RESOLVED", label: "Resolved", count: resolved.length },
-    { id: "ALL", label: "All", count: disputes.length },
+    { id: "PAYOUTS", label: "Owner payouts", count: payouts.length },
   ];
+
+  const chatFor = (d: AdminDispute) => ({
+    id: d.request.id,
+    resource: { title: d.resource.title, owner: { id: d.owner.id, name: d.owner.name } },
+    requester: { id: d.borrower.id, name: d.borrower.name },
+  });
 
   return (
     <div className="relative w-full flex-1 bg-cream text-ink">
@@ -125,8 +166,8 @@ export default function AdminDashboard() {
               <Scale className="size-8" />
             </span>
             <div>
-              <h1 className="text-3xl font-extrabold tracking-[-0.03em] sm:text-4xl">Dispute resolution</h1>
-              <p className="mt-1 text-slate-600">Review each case, then rule on where the deposit goes.</p>
+              <h1 className="text-3xl font-extrabold tracking-[-0.03em] sm:text-4xl">Disputes &amp; deposits</h1>
+              <p className="mt-1 text-slate-600">Read both sides, then decide how the deposit is split.</p>
             </div>
           </div>
           {isMock && <DemoBadge />}
@@ -165,28 +206,65 @@ export default function AdminDashboard() {
                 </li>
               ))}
             </ul>
+          ) : filter === "PAYOUTS" ? (
+            payouts.length === 0 ? (
+              <Empty title="No payouts waiting" text="When a case awards part of a deposit to an owner, it shows up here so you can pay them out." />
+            ) : (
+              <ul className="space-y-4">
+                {payouts.map((p) => (
+                  <li key={p.payment_id} className="rounded-2xl bg-white p-6 ring-1 ring-ink/10">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-500">Request #{p.request_id}</p>
+                        <h2 className="font-display text-xl font-bold leading-tight">{p.resource_title}</h2>
+                      </div>
+                      <span className="flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-sm font-bold text-amber-900">
+                        <Wallet className="size-4" /> Pay {inr(p.owner_share)}
+                      </span>
+                    </div>
+                    <p className="mt-3 text-sm text-slate-700">
+                      Owner <b>{p.owner.name}</b> ({p.owner.email}) was awarded {inr(p.owner_share)} of the {inr(p.deposit)} deposit paid by {p.borrower.name}.
+                    </p>
+                    {p.refund_pending && (
+                      <p className="mt-2 flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">
+                        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                        The borrower’s refund has not gone through yet{p.refund_error ? `: ${p.refund_error}` : ""}. It is retried automatically.
+                      </p>
+                    )}
+                    <div className="mt-4 flex justify-end border-t border-ink/5 pt-4">
+                      <button
+                        onClick={() => {
+                          setPaying(p);
+                          setPayNote("");
+                          setError("");
+                        }}
+                        className="flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-700"
+                      >
+                        <Check className="size-4" /> Mark as paid out
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )
           ) : shown.length === 0 ? (
-            <div className="rounded-3xl border border-dashed border-ink/20 px-6 py-16 text-center">
-              <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-emerald-100 text-emerald-700">
-                <Inbox className="size-6" />
-              </span>
-              <p className="mt-4 font-display text-xl font-bold">
-                {filter === "OPEN" ? "All clear" : "Nothing here"}
-              </p>
-              <p className="mx-auto mt-1 max-w-sm text-slate-600">
-                {filter === "OPEN" ? "There are no open disputes right now." : "No disputes match this view."}
-              </p>
-            </div>
+            <Empty
+              title={filter === "OPEN" ? "All clear" : "Nothing here"}
+              text={filter === "OPEN" ? "There are no open cases right now." : "No cases match this view."}
+            />
           ) : (
             <ul className="space-y-5">
-              {shown.map((d: any) => {
+              {shown.map((d) => {
                 const isOpen = d.status === "OPEN";
+                const amount = d.deposit?.amount ?? 0;
                 return (
                   <li key={d.id} className="rounded-2xl bg-white p-6 ring-1 ring-ink/10 transition duration-300 hover:shadow-[0_16px_32px_-20px_rgba(11,42,34,0.35)]">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
-                        <p className="text-sm font-semibold text-slate-500">Dispute #{d.id}</p>
-                        <h2 className="font-display text-2xl font-bold leading-tight tracking-tight">{d.request.resource.title}</h2>
+                        <p className="text-sm font-semibold text-slate-500">
+                          Case #{d.id} · {kindLabel[d.kind]}
+                        </p>
+                        <h2 className="font-display text-2xl font-bold leading-tight tracking-tight">{d.resource.title}</h2>
                       </div>
                       <span
                         className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
@@ -198,38 +276,70 @@ export default function AdminDashboard() {
                       </span>
                     </div>
 
-                    <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                    <div className="mt-5 grid gap-3 sm:grid-cols-3">
                       <div className="min-w-0 rounded-xl bg-cream p-4 text-sm">
-                        <p className="mb-1 text-xs font-semibold text-slate-500">Raised by</p>
-                        {person(d.raised_by)}
+                        <p className="mb-1 text-xs font-semibold text-slate-500">Owner</p>
+                        <span className="font-semibold">{d.owner.name}</span>
                       </div>
                       <div className="min-w-0 rounded-xl bg-cream p-4 text-sm">
                         <p className="mb-1 text-xs font-semibold text-slate-500">Borrower</p>
-                        {person(d.request.requester)}
+                        <span className="font-semibold">{d.borrower.name}</span>
+                      </div>
+                      <div className="min-w-0 rounded-xl bg-cream p-4 text-sm">
+                        <p className="mb-1 text-xs font-semibold text-slate-500">Deposit</p>
+                        <span className="font-semibold">{d.deposit ? inr(d.deposit.amount) : "None"}</span>
+                        {d.deposit && <span className="block text-xs text-slate-500">{d.deposit.status.replace("_", " ")}</span>}
                       </div>
                     </div>
 
                     <div className="mt-4 flex gap-3 rounded-xl bg-amber-50 p-4 text-amber-950">
                       <Quote className="mt-0.5 size-4 shrink-0 text-amber-700" />
-                      <p className="text-sm leading-relaxed">{d.reason}</p>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold uppercase tracking-wide text-amber-800">
+                          {d.raised_by.name} ({d.raised_by.role === "owner" ? "owner" : "borrower"}) opened this case
+                        </p>
+                        <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{d.reason}</p>
+                        <Evidence urls={d.evidence_urls} />
+                      </div>
                     </div>
+
+                    <div className="mt-3 flex gap-3 rounded-xl bg-sky-50 p-4 text-sky-950">
+                      <Quote className="mt-0.5 size-4 shrink-0 text-sky-700" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold uppercase tracking-wide text-sky-800">Other party’s response</p>
+                        {d.responded_at ? (
+                          <>
+                            <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{d.response_text}</p>
+                            <Evidence urls={d.response_evidence_urls} />
+                          </>
+                        ) : (
+                          <p className="mt-1 text-sm">
+                            {d.awaiting_response
+                              ? `No response yet. They have until ${when(d.response_due_at)}; you can decide after that.`
+                              : "They did not respond in time."}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {isOpen && d.proposed_owner_percent !== null && (
+                      <p className="mt-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-950">
+                        Latest settlement proposal: owner {d.proposed_owner_percent}% ({splitText(d.proposed_owner_percent, amount)}). They have not agreed yet.
+                      </p>
+                    )}
 
                     {isOpen ? (
                       <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-ink/5 pt-5">
                         <button
-                          onClick={() => openRuling(d, true)}
-                          className="flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-700"
+                          disabled={!d.can_decide}
+                          onClick={() => openRuling(d)}
+                          className="flex items-center gap-2 rounded-full bg-ink px-5 py-2.5 text-sm font-bold text-white transition hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-50"
                         >
-                          <Undo2 className="size-4" /> Refund borrower
+                          {d.can_decide ? <Scale className="size-4" /> : <Clock className="size-4" />}
+                          {d.can_decide ? "Decide" : "Waiting for their response"}
                         </button>
                         <button
-                          onClick={() => openRuling(d, false)}
-                          className="flex items-center gap-2 rounded-full bg-amber-500 px-5 py-2.5 text-sm font-bold text-ink transition hover:bg-amber-400"
-                        >
-                          <HandCoins className="size-4" /> Pay owner
-                        </button>
-                        <button
-                          onClick={() => setActiveChat(d.request)}
+                          onClick={() => setActiveChat(chatFor(d))}
                           className="ml-auto flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-sm font-bold ring-1 ring-ink/15 transition hover:ring-emerald-600"
                         >
                           <MessageCircle className="size-4" /> Open chat
@@ -237,8 +347,13 @@ export default function AdminDashboard() {
                       </div>
                     ) : (
                       <div className="mt-5 border-t border-ink/5 pt-5 text-sm">
-                        <p className="text-xs font-semibold text-slate-500">Resolution notes</p>
-                        <p className="mt-1 leading-relaxed text-slate-700">{d.admin_notes || "No notes were added."}</p>
+                        <p className="text-xs font-semibold text-slate-500">
+                          {d.resolution === "SETTLEMENT" ? "Settled by both parties" : "Decided by an admin"} · {when(d.resolved_at)}
+                        </p>
+                        <p className="mt-1 leading-relaxed text-slate-700">
+                          Owner received {d.resolved_owner_percent}% ({splitText(d.resolved_owner_percent ?? 0, amount)}).
+                        </p>
+                        {d.admin_notes && <p className="mt-1 leading-relaxed text-slate-700">{d.admin_notes}</p>}
                       </div>
                     )}
                   </li>
@@ -257,66 +372,143 @@ export default function AdminDashboard() {
 
       {/* Ruling dialog */}
       {ruling && (
-        <div className="fixed inset-0 z-[110] flex items-end justify-center bg-ink/50 backdrop-blur-sm sm:items-center sm:p-4" onClick={() => setRuling(null)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Confirm ruling"
-            onClick={(e) => e.stopPropagation()}
-            className="rise w-full max-w-md rounded-t-[2rem] bg-cream p-7 shadow-[0_40px_80px_-20px_rgba(11,42,34,0.6)] sm:rounded-[2rem]"
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-2xl font-extrabold tracking-tight">
-                  {ruling.refundRequester ? "Refund the borrower" : "Pay the owner"}
-                </h2>
-                <p className="mt-1 text-sm text-slate-600">
-                  {ruling.refundRequester
-                    ? `The deposit for “${ruling.dispute.request.resource.title}” goes back to ${ruling.dispute.request.requester.name}.`
-                    : `The escrowed deposit for “${ruling.dispute.request.resource.title}” is paid to the owner.`}{" "}
-                  This can’t be undone.
-                </p>
-              </div>
-              <button onClick={() => setRuling(null)} aria-label="Close" className="grid size-10 shrink-0 place-items-center rounded-full text-slate-500 transition hover:bg-ink/5">
-                <X className="size-5" />
-              </button>
-            </div>
-
-            <label htmlFor="notes" className="mb-1.5 mt-5 block text-sm font-semibold">Resolution notes</label>
-            <textarea
-              id="notes"
-              autoFocus
-              rows={4}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Explain your decision. Both parties can see this."
-              className="w-full rounded-xl bg-white px-4 py-3 text-[15px] ring-1 ring-ink/15 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-            />
-
-            {error && (
-              <p role="alert" className="mt-3 flex items-start gap-2 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {error}
+        <Dialog label="Decide the case" onClose={() => setRuling(null)}>
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-extrabold tracking-tight">Decide the case</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                “{ruling.resource.title}”{ruling.deposit ? ` · ${inr(ruling.deposit.amount)} deposit` : " · no deposit held"}. Both parties are told your decision and note. This can’t be undone.
               </p>
-            )}
-
-            <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setRuling(null)} className="rounded-full bg-white px-5 py-2.5 text-sm font-bold ring-1 ring-ink/15 transition hover:ring-emerald-600">
-                Cancel
-              </button>
-              <button
-                onClick={handleResolve}
-                disabled={submitting}
-                className="flex items-center gap-2 rounded-full bg-ink px-5 py-2.5 text-sm font-bold text-white transition hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-60"
-              >
-                {submitting && <Loader2 className="size-4 animate-spin" />}
-                Confirm ruling
-              </button>
             </div>
+            <CloseButton onClick={() => setRuling(null)} />
           </div>
-        </div>
+
+          <div className="mt-5 flex flex-wrap gap-2">
+            {QUICK_SPLITS.map((q) => (
+              <button
+                key={q.value}
+                type="button"
+                onClick={() => setPercent(q.value)}
+                className={`rounded-full px-3.5 py-2 text-xs font-bold transition ${percent === q.value ? "bg-ink text-white" : "bg-white ring-1 ring-ink/15 hover:ring-emerald-600"}`}
+              >
+                {q.label}
+              </button>
+            ))}
+          </div>
+          <label className="mt-4 block text-sm font-semibold">
+            Owner receives {percent}% <span className="font-normal text-slate-600">· {splitText(percent, ruling.deposit?.amount ?? 0)}</span>
+            <input type="range" min={0} max={100} step={5} value={percent} onChange={(e) => setPercent(Number(e.target.value))} className="mt-2 w-full accent-emerald-600" />
+          </label>
+          {percent > 0 && ruling.deposit && (
+            <p className="mt-2 text-xs text-slate-600">The owner’s {inr(Math.round((ruling.deposit.amount * percent) / 100))} will appear under “Owner payouts” for you to pay out.</p>
+          )}
+
+          <label htmlFor="notes" className="mb-1.5 mt-4 block text-sm font-semibold">Decision note</label>
+          <textarea
+            id="notes"
+            autoFocus
+            rows={3}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Explain your decision. Both parties can see this."
+            className="w-full rounded-xl bg-white px-4 py-3 text-[15px] ring-1 ring-ink/15 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+          />
+
+          {error && <ErrorLine text={error} />}
+
+          <div className="mt-6 flex justify-end gap-3">
+            <button onClick={() => setRuling(null)} className="rounded-full bg-white px-5 py-2.5 text-sm font-bold ring-1 ring-ink/15 transition hover:ring-emerald-600">
+              Cancel
+            </button>
+            <button
+              onClick={handleResolve}
+              disabled={submitting || notes.trim().length < 3}
+              className="flex items-center gap-2 rounded-full bg-ink px-5 py-2.5 text-sm font-bold text-white transition hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-60"
+            >
+              {submitting && <Loader2 className="size-4 animate-spin" />}
+              Confirm decision
+            </button>
+          </div>
+        </Dialog>
+      )}
+
+      {/* Payout dialog */}
+      {paying && (
+        <Dialog label="Mark as paid out" onClose={() => setPaying(null)}>
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-extrabold tracking-tight">Mark as paid out</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Confirm you sent {inr(paying.owner_share)} to {paying.owner.name} ({paying.owner.email}) outside the app.
+              </p>
+            </div>
+            <CloseButton onClick={() => setPaying(null)} />
+          </div>
+          <label htmlFor="paynote" className="mb-1.5 mt-5 block text-sm font-semibold">Reference (optional)</label>
+          <input
+            id="paynote"
+            value={payNote}
+            onChange={(e) => setPayNote(e.target.value)}
+            placeholder="e.g. UPI ref 1234"
+            className="w-full rounded-xl bg-white px-4 py-3 text-[15px] ring-1 ring-ink/15 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+          />
+          {error && <ErrorLine text={error} />}
+          <div className="mt-6 flex justify-end gap-3">
+            <button onClick={() => setPaying(null)} className="rounded-full bg-white px-5 py-2.5 text-sm font-bold ring-1 ring-ink/15 transition hover:ring-emerald-600">
+              Cancel
+            </button>
+            <button
+              onClick={handleMarkPaid}
+              disabled={submitting}
+              className="flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+            >
+              {submitting && <Loader2 className="size-4 animate-spin" />} Confirm
+            </button>
+          </div>
+        </Dialog>
       )}
 
       {activeChat && <ChatModal request={activeChat} currentUser={user} onClose={() => setActiveChat(null)} />}
     </div>
   );
 }
+
+function Empty({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="rounded-3xl border border-dashed border-ink/20 px-6 py-16 text-center">
+      <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-emerald-100 text-emerald-700">
+        <Inbox className="size-6" />
+      </span>
+      <p className="mt-4 font-display text-xl font-bold">{title}</p>
+      <p className="mx-auto mt-1 max-w-sm text-slate-600">{text}</p>
+    </div>
+  );
+}
+
+function Dialog({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-[110] flex items-end justify-center bg-ink/50 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        onClick={(e) => e.stopPropagation()}
+        className="rise max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[2rem] bg-cream p-7 shadow-[0_40px_80px_-20px_rgba(11,42,34,0.6)] sm:rounded-[2rem]"
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+const CloseButton = ({ onClick }: { onClick: () => void }) => (
+  <button onClick={onClick} aria-label="Close" className="grid size-10 shrink-0 place-items-center rounded-full text-slate-500 transition hover:bg-ink/5">
+    <X className="size-5" />
+  </button>
+);
+
+const ErrorLine = ({ text }: { text: string }) => (
+  <p role="alert" className="mt-3 flex items-start gap-2 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
+    <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {text}
+  </p>
+);

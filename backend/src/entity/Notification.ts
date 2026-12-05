@@ -19,6 +19,9 @@ export enum NotificationType {
     REVIEW_RECEIVED = "review_received", // reviewee: someone reviewed you
     GROUP_ANNOUNCEMENT = "group_announcement", // every member of a group except the author
     MODERATION_NOTICE = "moderation_notice", // an admin acted on your account / listing / report
+    DEPOSIT_REFUNDED = "deposit_refunded", // borrower: (part of) the deposit is on its way back
+    REQUEST_EXPIRED = "request_expired", // requester: nobody answered in time
+    SETTLEMENT_PROPOSED = "settlement_proposed", // the other party of a dispute proposed a split
 }
 
 export enum EmailStatus {

@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import Map, { Marker, NavigationControl, type MapMouseEvent } from "react-map-gl/mapbox";
 import "mapbox-gl/dist/mapbox-gl.css";
-import { AlertTriangle, Crosshair, ImagePlus, Loader2, MapPin, X } from "lucide-react";
+import { AlertTriangle, Crosshair, ImagePlus, Loader2, MapPin, ShieldCheck, X } from "lucide-react";
 import { api, apiError } from "../lib/api";
 import { CATEGORIES, MAX_IMAGES, RADII_M, imageSrc, radiusLabel } from "../lib/resourceMeta";
 import { fileToUploadDataUrl } from "../lib/imageUpload";
+import { depositOf } from "../lib/money";
 import type { Resource, ResourceCategory, ResourceType } from "../types";
 
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN;
@@ -47,6 +48,8 @@ export default function ResourceFormModal({ resource, onClose, onSaved }: Props)
   const [type, setType] = useState<ResourceType>(resource?.resource_type ?? "LOAN");
   const [radius, setRadius] = useState<number>(resource?.sharing_radius_m ?? 2000);
   const [duration, setDuration] = useState<number>(resource?.lending_duration_days ?? 3);
+  // Refundable deposit (INR) the owner requires from borrowers. Empty = none.
+  const [deposit, setDeposit] = useState<string>(depositOf(resource?.security_deposit_amount) > 0 ? String(depositOf(resource?.security_deposit_amount)) : "");
   const [pin, setPin] = useState<{ lat: number; lng: number } | null>(
     resource ? { lat: resource.location.coordinates[1], lng: resource.location.coordinates[0] } : null
   );
@@ -104,6 +107,7 @@ export default function ResourceFormModal({ resource, onClose, onSaved }: Props)
         resource_type: type,
         sharing_radius_m: radius,
         lending_duration_days: type === "LOAN" ? duration : null,
+        security_deposit_amount: type === "LOAN" && Number(deposit) > 0 ? Number(deposit) : null,
         location: pin,
       };
       let id: number;
@@ -211,6 +215,30 @@ export default function ResourceFormModal({ resource, onClose, onSaved }: Props)
             <div>
               <label htmlFor="duration" className="mb-1.5 block text-sm font-semibold">Lending duration (days)</label>
               <input id="duration" type="number" min={1} max={365} required value={duration} onChange={(e) => setDuration(Number(e.target.value))} className={inputCls} />
+            </div>
+          )}
+
+          {type === "LOAN" && (
+            <div>
+              <label htmlFor="deposit" className="mb-1.5 block text-sm font-semibold">
+                Refundable deposit (₹) <span className="font-normal text-slate-500">optional</span>
+              </label>
+              <input
+                id="deposit"
+                type="number"
+                min={1}
+                max={100000}
+                step="1"
+                inputMode="numeric"
+                placeholder="e.g. 500 (leave empty for no deposit)"
+                value={deposit}
+                onChange={(e) => setDeposit(e.target.value)}
+                className={inputCls}
+              />
+              <p className="mt-1.5 flex items-start gap-1.5 text-xs text-slate-600">
+                <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-700" />
+                Borrowers pay it online after you approve, and it is refunded when you confirm the return. If something goes wrong you can open a case and an admin decides.
+              </p>
             </div>
           )}
 

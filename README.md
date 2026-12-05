@@ -53,6 +53,7 @@ npm run dev                     # http://localhost:5173
 - **Migrations are the source of truth.** `src/migration/*-ReleaseBaseline.ts` holds the full v1 schema. Use `npm run db:migrate` locally and `npm run db:migrate:prod` from the compiled build.
 - **Changing the schema:** edit an entity, run `npm run migration:generate -- src/migration/<Name>`, review the generated SQL, and commit it.
 - **`npm run db:setup`** (TypeORM `synchronize`) still exists as a shortcut for throwaway databases. `-- --reset` drops everything first and **destroys all data**. Never use it in production.
+- **Upgrading an existing database:** run `npm run db:migrate` to apply `DepositsPaymentsDisputes` (adds `payments`, the listing deposit, richer disputes, the `EXPIRED` status). Existing requests keep their old deposit amount; listings start with no deposit until the owner sets one.
 - **Existing database built with `db:setup`:** run `npm run db:baseline` once. It marks the baseline as applied, and from then on `db:migrate` works.
 - **Legacy migrations:** the pre-release files are kept in `backend/legacy-migrations/` for reference only.
 

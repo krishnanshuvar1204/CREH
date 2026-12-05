@@ -63,6 +63,10 @@ export class Resource {
     @Column("int", { nullable: true })
     lending_duration_days: number;
 
+    // Refundable security deposit in INR, set by the owner (loans only). null = no deposit required.
+    @Column("decimal", { precision: 10, scale: 2, nullable: true })
+    security_deposit_amount: number | null;
+
     // Kept in sync with resource_type === DONATION (the request flow reads it).
     @Column("boolean", { default: false })
     is_donation: boolean;

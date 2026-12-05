@@ -36,13 +36,19 @@ import {
     approveRequest,
     cancelRequest,
     createRequest,
+    acceptSettlement,
     getDisputes,
     getMyRequests,
+    getPayouts,
+    getRequestDispute,
+    markPayoutPaid,
+    openDispute,
     ownerReviewReturn,
     pickupRequest,
-    processPayment,
+    proposeSettlement,
     rejectRequest,
     resolveDispute,
+    respondToDispute,
     returnResource,
 } from "../controllers/RequestController";
 import { createOrder, verifyPayment } from "../controllers/PaymentController";
@@ -127,10 +133,17 @@ router.post("/requests/:requestId/approve", requireAuth, requestIdParams, approv
 router.post("/requests/:requestId/reject", requireAuth, requestIdParams, rejectRequest);
 router.post("/requests/:requestId/cancel", requireAuth, requestIdParams, cancelRequest);
 router.post("/requests/:requestId/pickup", requireAuth, requestIdParams, pickupRequest);
-router.post("/requests/:requestId/pay", requireAuth, requestIdParams, processPayment);
 router.post("/create-order", requireAuth, validate(schemas.createOrderSchema), createOrder);
 router.post("/verify-payment", requireAuth, validate(schemas.verifyPaymentSchema), verifyPayment);
 router.post("/requests/:requestId/return", requireAuth, requestIdParams, returnResource);
+
+// ---- Disputes: either party opens a case, the other responds, they can settle, or an admin decides ----
+const disputeIdParams = validate(schemas.idParam("disputeId"), "params");
+router.post("/requests/:requestId/disputes", requireAuth, reportLimiter, requestIdParams, validate(schemas.openDisputeSchema), openDispute);
+router.get("/requests/:requestId/dispute", requireAuth, requestIdParams, getRequestDispute);
+router.post("/disputes/:disputeId/respond", requireAuth, disputeIdParams, validate(schemas.respondDisputeSchema), respondToDispute);
+router.post("/disputes/:disputeId/settlement", requireAuth, disputeIdParams, validate(schemas.settlementSchema), proposeSettlement);
+router.post("/disputes/:disputeId/settlement/accept", requireAuth, disputeIdParams, acceptSettlement);
 router.post(
     "/requests/:requestId/review-return",
     requireAuth,
@@ -209,10 +222,13 @@ admin.post("/resources/:resourceId/unhide", resourceIdParams, validate(schemas.n
 admin.post("/resources/:resourceId/remove", resourceIdParams, validate(schemas.reasonSchema), adminCtl.removeResource);
 admin.get("/reports", validate(schemas.adminReportsQuerySchema, "query"), adminCtl.listReports);
 admin.post("/reports/:reportId/resolve", validate(schemas.idParam("reportId"), "params"), validate(schemas.resolveReportSchema), adminCtl.resolveReport);
+admin.get("/payouts", validate(schemas.payoutsQuerySchema, "query"), getPayouts);
+admin.post("/payouts/:paymentId/paid", validate(schemas.idParam("paymentId"), "params"), validate(schemas.payoutPaidSchema), markPayoutPaid);
 router.use("/admin", admin);
 
 // ---- Admin: disputes ----
-router.get("/disputes", requireAuth, requireAdmin, getDisputes);
+router.get("/disputes", requireAuth, requireAdmin, validate(schemas.disputesQuerySchema, "query"), getDisputes);
+
 router.post(
     "/disputes/:disputeId/resolve",
     requireAuth,
