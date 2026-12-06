@@ -17,14 +17,20 @@ export default function ReportModal({
   targetType,
   targetId,
   targetLabel,
+  defaultReason = "spam",
+  requestId,
+  onDone,
   onClose,
 }: {
   targetType: "user" | "resource";
   targetId: number;
   targetLabel: string;
+  defaultReason?: ReportReason;
+  requestId?: number;
+  onDone?: () => void | Promise<void>;
   onClose: () => void;
 }) {
-  const [reason, setReason] = useState<ReportReason>("spam");
+  const [reason, setReason] = useState<ReportReason>(defaultReason);
   const [details, setDetails] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -34,8 +40,15 @@ export default function ReportModal({
     setBusy(true);
     setError("");
     try {
-      await api.post("/reports", { target_type: targetType, target_id: targetId, reason, details: details.trim() || undefined });
+      await api.post("/reports", {
+        target_type: targetType,
+        target_id: targetId,
+        reason,
+        details: details.trim() || undefined,
+        ...(requestId ? { request_id: requestId } : {}),
+      });
       setSent(true);
+      await onDone?.();
     } catch (e) {
       setError(apiError(e, "Could not send your report"));
     } finally {

@@ -23,6 +23,9 @@ import {
   Gift,
   Clock,
   AlertTriangle,
+  Mail,
+  Phone,
+  Flag,
 } from "lucide-react";
 import { api, apiError } from "../lib/api";
 import { withMockFallback } from "../mocks/withMockFallback";
@@ -33,6 +36,7 @@ import { Link, useNavigate } from "react-router-dom";
 import ChatModal from "../components/ChatModal";
 import DisputeModal, { PhotoPicker, usePhotos } from "../components/DisputeModal";
 import DisputePanel from "../components/DisputePanel";
+import ReportModal from "../components/ReportModal";
 import ReviewModal from "../components/ReviewModal";
 import { BadgeChip, ReputationLine } from "../components/ReputationBadges";
 import { mockPendingReviews, mockReputation } from "../mocks/trust";
@@ -149,6 +153,7 @@ export default function DashboardPage() {
   const returnPhotos = usePhotos();
   const [noShowFor, setNoShowFor] = useState<any>(null);
   const [penalize, setPenalize] = useState(false);
+  const [reportingLender, setReportingLender] = useState<{ id: number; name: string; requestId: number } | null>(null);
 
   const load = useCallback(async () => {
     if (!userId) return;
@@ -400,6 +405,18 @@ export default function DashboardPage() {
     const coords: [number, number] | undefined = req.resource.location?.coordinates;
     const showPickup =
       role === "borrower" && !!coords && ["APPROVED", "ACTIVE", "OVERDUE", "RETURNED_PENDING_REVIEW"].includes(req.status);
+    const endedByFraud = req.status === "CANCELLED" && req.status_reason === "Ended after fraud report";
+    const contactRevealed =
+      role === "borrower" &&
+      !endedByFraud &&
+      (["APPROVED", "ACTIVE", "OVERDUE", "RETURNED_PENDING_REVIEW", "COMPLETED", "DISPUTED", "RESOLVED_REFUNDED", "RESOLVED_PAID_TO_OWNER"].includes(req.status) ||
+        (req.status === "CANCELLED" && !!req.approved_at));
+    const canReportFraud =
+      role === "borrower" &&
+      !endedByFraud &&
+      ["APPROVED", "ACTIVE", "OVERDUE", "RETURNED_PENDING_REVIEW", "COMPLETED", "DISPUTED", "RESOLVED_REFUNDED", "RESOLVED_PAID_TO_OWNER"].includes(req.status);
+    const counterparty = role === "borrower" ? req.resource.owner : req.requester;
+    const counterpartyRep = counterparty?.reputation != null ? Number(counterparty.reputation).toFixed(2) : null;
     return (
       <li className="rounded-2xl bg-white p-5 ring-1 ring-ink/10 transition duration-300 hover:shadow-[0_16px_32px_-20px_rgba(11,42,34,0.35)]">
         <div className="flex items-start justify-between gap-4">
@@ -408,18 +425,54 @@ export default function DashboardPage() {
               {req.resource?.image_urls?.[0] ? (
                 <img src={imageSrc(req.resource.image_urls[0])} alt={req.resource.title} className="absolute inset-0 size-full object-cover" />
               ) : (
-                (role === "borrower" ? req.resource.owner.name : req.requester.name)?.charAt(0).toUpperCase()
+                counterparty?.name?.charAt(0).toUpperCase()
               )}
             </span>
             <div className="min-w-0">
               <h3 className="truncate font-display text-lg font-bold leading-tight">{req.resource.title}</h3>
-              <p className="text-sm text-slate-500">
-                {role === "borrower" ? `From ${req.resource.owner.name}` : `Requested by ${req.requester.name}`}
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-slate-500">
+                <span>
+                  {role === "borrower" ? "From " : "Requested by "}
+                  <Link to={`/users/${counterparty.id}`} className="font-semibold text-slate-700 hover:text-emerald-700 hover:underline">
+                    {counterparty.name}
+                  </Link>
+                </span>
+                {counterpartyRep && (
+                  <span className="inline-flex items-center gap-1 font-semibold text-amber-600" title="Reputation score">
+                    <Star className="size-3.5 fill-amber-400 text-amber-500" /> {counterpartyRep}
+                  </span>
+                )}
               </p>
             </div>
           </div>
           <StatusPill status={req.status} />
         </div>
+
+        {contactRevealed && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl bg-emerald-50/75 px-3.5 py-2.5 text-sm text-emerald-950 ring-1 ring-emerald-200/80">
+            <span className="text-xs font-bold uppercase tracking-wide text-emerald-800">Lender contact</span>
+            {req.resource.owner.email && (
+              <a href={`mailto:${req.resource.owner.email}`} className="flex items-center gap-1.5 font-medium hover:underline">
+                <Mail className="size-3.5 text-emerald-700" /> {req.resource.owner.email}
+              </a>
+            )}
+            <span className="flex items-center gap-1.5 font-medium">
+              <Phone className="size-3.5 text-emerald-700" />
+              {req.resource.owner.phone ? (
+                <a href={`tel:${req.resource.owner.phone}`} className="hover:underline">
+                  {req.resource.owner.phone}
+                </a>
+              ) : (
+                <span className="text-slate-500">Phone not provided</span>
+              )}
+            </span>
+            {counterpartyRep && (
+              <span className="flex items-center gap-1 font-semibold text-amber-700">
+                <Star className="size-3.5 fill-amber-400 text-amber-500" /> Reputation {counterpartyRep} / 5
+              </span>
+            )}
+          </div>
+        )}
 
         {(req.requested_start || req.due_date || hasDeposit || showPickup) && (
           <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600">
@@ -514,6 +567,14 @@ export default function DashboardPage() {
         )}
 
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-ink/5 pt-4">
+          {canReportFraud && (
+            <button
+              onClick={() => setReportingLender({ id: req.resource.owner.id, name: req.resource.owner.name, requestId: req.id })}
+              className="mr-auto flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold text-red-700 ring-1 ring-red-200 transition hover:bg-red-50"
+            >
+              <Flag className="size-3.5" /> Report fraud
+            </button>
+          )}
           {hasCase && (
             <button onClick={() => setViewingCase(req.id)} className={btnGhost}>
               <ShieldAlert className="size-4" /> {req.status === "DISPUTED" ? "View case" : "Case outcome"}
@@ -950,6 +1011,23 @@ export default function DashboardPage() {
 
       {/* Chat Modal */}
       {activeChat && <ChatModal request={activeChat} currentUser={user} onClose={() => setActiveChat(null)} />}
+
+      {/* Report fraudulent lender to admin */}
+      {reportingLender && (
+        <ReportModal
+          targetType="user"
+          targetId={reportingLender.id}
+          targetLabel={reportingLender.name}
+          defaultReason="scam"
+          requestId={reportingLender.requestId}
+          onDone={async () => {
+            await load();
+            void qc.invalidateQueries({ queryKey: ["discovery"] });
+            setToast({ text: "Fraud report sent. The exchange has ended and the item is back on the map.", tone: "ok" });
+          }}
+          onClose={() => setReportingLender(null)}
+        />
+      )}
     </div>
   );
 }

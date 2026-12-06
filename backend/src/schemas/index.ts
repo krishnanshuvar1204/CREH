@@ -18,11 +18,25 @@ export const passwordPolicy = z
 
 export const idParam = (name: string) => z.object({ [name]: id });
 
+const optionalText = (max: number) =>
+    z
+        .string()
+        .trim()
+        .max(max)
+        .nullish()
+        .transform((v) => (v === undefined ? undefined : v === "" || v === null ? null : v));
+
+const phoneField = optionalText(30).refine(
+    (v) => v == null || /^\+?[0-9 ()-]{7,20}$/.test(v),
+    "Enter a valid phone number"
+);
+
 // ---- Auth ----
 export const registerSchema = z.object({
     name: z.string().trim().min(1, "Name is required").max(100),
     email: z.string().trim().toLowerCase().max(254).pipe(z.email("Invalid email")),
     password: passwordPolicy,
+    phone: phoneField,
 });
 
 export const loginSchema = z.object({
@@ -35,17 +49,9 @@ export const logoutSchema = z.object({ refreshToken: z.string().min(20).max(200)
 export const verifyEmailSchema = z.object({ code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code") });
 
 // ---- Users / profile ----
-const optionalText = (max: number) =>
-    z
-        .string()
-        .trim()
-        .max(max)
-        .nullish()
-        .transform((v) => (v === undefined ? undefined : v === "" || v === null ? null : v));
-
 export const updateProfileSchema = z.object({
     name: z.string().trim().min(1, "Name is required").max(100).optional(),
-    phone: optionalText(30).refine((v) => v == null || /^\+?[0-9 ()-]{7,20}$/.test(v), "Enter a valid phone number"),
+    phone: phoneField,
     address: optionalText(300),
     bio: optionalText(500),
     avatarBase64: imageData.nullish(),
@@ -289,6 +295,7 @@ export const createReportSchema = z.object({
     target_id: id,
     reason: z.enum(ReportReason),
     details: z.string().trim().max(1000).optional(),
+    request_id: id.optional(),
 });
 export const adminReportsQuerySchema = pageQuerySchema.extend({
     status: z.enum(["all", ...Object.values(ReportStatus)] as [string, ...string[]]).default(ReportStatus.OPEN),

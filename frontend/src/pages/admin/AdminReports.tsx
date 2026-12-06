@@ -35,7 +35,7 @@ export default function AdminReports() {
 
   const open = (r: AdminReport) => {
     setActive(r);
-    setAction("none");
+    setAction(r.reason === "scam" && !r.target_user?.suspended ? "suspend_user" : "none");
     setOutcome("resolved");
     setNote("");
     setError("");
@@ -65,6 +65,7 @@ export default function AdminReports() {
                   <p className="font-display text-lg font-bold">
                     {r.target_type === "resource" ? `Listing: ${r.target_resource?.title ?? `#${r.target_id}`}` : `User: ${r.target_user?.name ?? `#${r.target_id}`}`}{" "}
                     <Pill tone="amber">{r.reason}</Pill>{" "}
+                    {r.target_user?.suspended && <Pill tone="red">user suspended</Pill>}{" "}
                     {r.status !== "OPEN" && <Pill tone={r.status === "RESOLVED" ? "green" : "slate"}>{r.status.toLowerCase()}</Pill>}
                   </p>
                   <p className="text-sm text-slate-500">

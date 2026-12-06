@@ -1,18 +1,29 @@
+import { In, IsNull } from "typeorm";
 import { AppDataSource } from "../data-source";
 import { NotificationType } from "../entity/Notification";
 import { Report, ReportReason, ReportStatus, ReportTargetType } from "../entity/Report";
-import { Resource } from "../entity/Resource";
+import { Request, RequestStatus } from "../entity/Request";
+import { Resource, ResourceAvailability } from "../entity/Resource";
 import { User } from "../entity/User";
 import { badRequest, conflict, notFound } from "../lib/errors";
 import { audit, hideResource, removeResource, suspendUser } from "./adminService";
+import { invalidateDiscovery } from "./discoveryCache";
 import { notify } from "./notificationService";
+import { afterSettlement, settleDeposit } from "./paymentService";
 
 const reports = () => AppDataSource.getRepository(Report);
+const OPEN_BORROW_STATES: RequestStatus[] = [
+    RequestStatus.PENDING,
+    RequestStatus.APPROVED,
+    RequestStatus.ACTIVE,
+    RequestStatus.OVERDUE,
+    RequestStatus.RETURNED_PENDING_REVIEW,
+];
 
 // Any verified member can report a user or a listing (FR-G-3).
 export const createReport = async (
     reporterId: number,
-    input: { target_type: ReportTargetType; target_id: number; reason: ReportReason; details?: string }
+    input: { target_type: ReportTargetType; target_id: number; reason: ReportReason; details?: string; request_id?: number }
 ) => {
     let targetUserId: number;
     if (input.target_type === ReportTargetType.USER) {
@@ -26,8 +37,9 @@ export const createReport = async (
     }
     if (targetUserId === reporterId) throw badRequest("You cannot report yourself or your own item");
 
+    let saved: Report;
     try {
-        const saved = await reports().save(
+        saved = await reports().save(
             reports().create({
                 reporter: { id: reporterId },
                 target_type: input.target_type,
@@ -37,11 +49,85 @@ export const createReport = async (
                 details: input.details ?? "",
             })
         );
-        return { id: saved.id, status: saved.status, created_at: saved.created_at };
     } catch (err) {
-        if ((err as { code?: string }).code === "23505") throw conflict("You already have an open report for this");
-        throw err;
+        if ((err as { code?: string }).code !== "23505") throw err;
+        // If reporting from an active/approved exchange while an open report already exists for this user,
+        // still end the exchange cleanly; otherwise keep duplicate-report protection.
+        const existing = await reports().findOne({
+            where: {
+                reporter: { id: reporterId },
+                target_type: input.target_type,
+                target_id: input.target_id,
+                status: ReportStatus.OPEN,
+            },
+        });
+        if (!existing || input.request_id === undefined) throw conflict("You already have an open report for this");
+        saved = existing;
     }
+
+    // When a borrower reports fraud (or reports from an exchange card), end the open exchange(s), refund any held
+    // deposit, and restore the product back to AVAILABLE on the discovery map.
+    const endedRequests: Request[] = [];
+    const refundPaymentIds: number[] = [];
+    if (input.reason === ReportReason.SCAM || input.request_id !== undefined) {
+        await AppDataSource.transaction(async (em) => {
+            const candidates = await em.find(Request, {
+                where: input.request_id
+                    ? { id: input.request_id, requester: { id: reporterId }, status: In(OPEN_BORROW_STATES) }
+                    : { requester: { id: reporterId }, status: In(OPEN_BORROW_STATES) },
+                relations: ["resource", "resource.owner", "owner", "requester"],
+            });
+            for (const cand of candidates) {
+                const ownerId = cand.owner?.id ?? cand.resource?.owner?.id;
+                if (ownerId !== targetUserId) continue;
+
+                const locked = await em.findOne(Request, {
+                    where: { id: cand.id },
+                    lock: { mode: "pessimistic_write" },
+                });
+                if (!locked || !OPEN_BORROW_STATES.includes(locked.status)) continue;
+
+                locked.status = RequestStatus.CANCELLED;
+                locked.status_reason = "Ended after fraud report";
+                await em.save(locked);
+
+                const settled = await settleDeposit(em, locked.id, 0);
+                if (settled) refundPaymentIds.push(settled.id);
+
+                if (cand.resource) {
+                    await em.update(
+                        Resource,
+                        { id: cand.resource.id, deleted_at: IsNull(), hidden_at: IsNull() },
+                        { availability: ResourceAvailability.AVAILABLE }
+                    );
+                }
+                endedRequests.push(cand);
+            }
+        });
+        for (const pid of refundPaymentIds) await afterSettlement(pid);
+        if (endedRequests.length) {
+            await invalidateDiscovery("report.scam");
+            for (const er of endedRequests) {
+                const ownerId = er.owner?.id ?? er.resource?.owner?.id;
+                if (ownerId) {
+                    await notify({
+                        userId: ownerId,
+                        type: NotificationType.REQUEST_CANCELLED,
+                        title: `Exchange ended: ${er.resource?.title ?? "item"}`,
+                        body: `The exchange for "${er.resource?.title ?? "your item"}" was ended after a fraud report was submitted.`,
+                        dedupeKey: `report_end:${er.id}`,
+                    });
+                }
+            }
+        }
+    }
+
+    return {
+        id: saved.id,
+        status: saved.status,
+        created_at: saved.created_at,
+        ended_request_ids: endedRequests.map((r) => r.id),
+    };
 };
 
 // ---- Moderation queue (P7-03) ----
@@ -127,7 +213,12 @@ export const resolveReport = async (
     try {
         if (input.action === "hide_resource") await hideResource(adminId, rep.target_id, input.note);
         else if (input.action === "remove_resource") await removeResource(adminId, rep.target_id, input.note);
-        else if (input.action === "suspend_user") await suspendUser(adminId, rep.target_user_id, input.note);
+        else if (input.action === "suspend_user") {
+            const target = await AppDataSource.getRepository(User).findOneBy({ id: rep.target_user_id });
+            if (target && !target.suspended_at) {
+                await suspendUser(adminId, rep.target_user_id, input.note);
+            }
+        }
     } catch (err) {
         // The action was refused (e.g. exchange in progress): reopen the report so nothing is lost.
         await reports().update(

@@ -394,7 +394,7 @@ export const markOverdueRequests = async (now: Date = new Date()): Promise<numbe
 };
 
 // ---- Reads ----
-// Exact pickup location is revealed to the borrower only while the request is approved or later (P3-03/P4-06).
+// Exact pickup location and lender contact details stay hidden until the request is approved.
 const LOCATION_HIDDEN: RequestStatus[] = [
     RequestStatus.PENDING,
     RequestStatus.REJECTED,
@@ -403,7 +403,8 @@ const LOCATION_HIDDEN: RequestStatus[] = [
     RequestStatus.EXPIRED,
 ];
 
-// Counterparties see each other's public profile only: never email, phone or home location.
+// Counterparties normally see public profiles only. Once a borrow/donation request is accepted, the borrower
+// may see the lender's email and phone number alongside their reputation so they can coordinate pickup.
 const publicUser = (u: User) => ({
     id: u.id,
     name: u.name,
@@ -411,17 +412,22 @@ const publicUser = (u: User) => ({
     verification_status: u.verification_status,
 });
 
-// What a party of the exchange may see (P8-02): public profiles only, exact location per LOCATION_HIDDEN, and the
-// deposit as a summary (never payment-provider ids). Every request returned by the API goes through this.
+const contactVisible = (r: Request) =>
+    !LOCATION_HIDDEN.includes(r.status) || (r.status === RequestStatus.CANCELLED && Boolean(r.approved_at));
+
 export const toViewerRequest = (r: Request, viewerId: number) => {
     const mine = r.resource.owner.id === viewerId;
     const resource = !mine && LOCATION_HIDDEN.includes(r.status) ? withObfuscatedLocation(r.resource) : r.resource;
+    const ownerView =
+        !mine && contactVisible(r)
+            ? { ...publicUser(r.resource.owner), email: r.resource.owner.email, phone: r.resource.owner.phone }
+            : publicUser(r.resource.owner);
     const { owner: _owner, payments: _payments, ...rest } = r;
     return {
         ...rest,
         deposit: depositSummary(r),
         requester: publicUser(r.requester),
-        resource: { ...resource, owner: publicUser(r.resource.owner) },
+        resource: { ...resource, owner: ownerView },
     };
 };
 

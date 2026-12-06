@@ -4,7 +4,9 @@ export interface PublicUser {
   id: number;
   name: string;
   email?: string;
-  reputation?: number;
+  phone?: string | null;
+  reputation?: number | string;
+  verification_status?: string;
 }
 
 export type ResourceCategory = "tools" | "electronics" | "outdoors" | "furniture" | "kitchen" | "books" | "other";

@@ -13,13 +13,20 @@ const session = async (user: User) => {
 };
 
 export const register = async (req: Request, res: Response) => {
-    const { name, email, password } = req.valid!.body;
+    const { name, email, password, phone } = req.valid!.body;
     const userRepo = AppDataSource.getRepository(User);
 
     if (await userRepo.findOneBy({ email })) throw conflict("Email already in use");
 
     // Home location starts empty; the user sets it during onboarding (PUT /users/me/location).
-    const user = await userRepo.save(userRepo.create({ name, email, password_hash: await bcrypt.hash(password, 10) }));
+    const user = await userRepo.save(
+        userRepo.create({
+            name,
+            email,
+            phone: phone ?? null,
+            password_hash: await bcrypt.hash(password, 10),
+        })
+    );
     await sendVerificationCode(user);
 
     res.status(201).json(await session(user));

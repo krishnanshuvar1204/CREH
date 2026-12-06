@@ -27,6 +27,7 @@ export default function AuthPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -41,7 +42,9 @@ export default function AuthPage() {
     setLoading(true);
     try {
       const endpoint = isLogin ? "/auth/login" : "/auth/register";
-      const payload = isLogin ? { email, password } : { name, email, password };
+      const payload = isLogin
+        ? { email, password }
+        : { name, email, password, ...(phone.trim() ? { phone: phone.trim() } : {}) };
 
       const res = await api.post(endpoint, payload);
       const user = res.data.user;
@@ -63,11 +66,11 @@ export default function AuthPage() {
     } catch (err: any) {
       const data = err?.response?.data;
       const detail = data?.details?.[0]?.message as string | undefined;
-      setError(
-        isLogin
-          ? "We couldn’t sign you in. Check your email and password."
-          : detail || data?.error || "We couldn’t create your account. Please try again."
-      );
+      if (isLogin) {
+        setError(err?.response?.status === 403 && data?.error ? data.error : "We couldn’t sign you in. Check your email and password.");
+      } else {
+        setError(detail || data?.error || "We couldn’t create your account. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -189,19 +192,35 @@ export default function AuthPage() {
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             {!isLogin && !isAdmin && (
-              <div>
-                <label htmlFor="name" className="mb-1.5 block text-sm font-semibold">Full name</label>
-                <input
-                  id="name"
-                  type="text"
-                  required
-                  autoComplete="name"
-                  placeholder="Alex Morgan"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
+              <>
+                <div>
+                  <label htmlFor="name" className="mb-1.5 block text-sm font-semibold">Full name</label>
+                  <input
+                    id="name"
+                    type="text"
+                    required
+                    autoComplete="name"
+                    placeholder="Alex Morgan"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="phone" className="mb-1.5 block text-sm font-semibold">
+                    Phone number <span className="font-normal text-slate-500">(optional, shared on approved borrows)</span>
+                  </label>
+                  <input
+                    id="phone"
+                    type="tel"
+                    autoComplete="tel"
+                    placeholder="+91 98765 43210"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              </>
             )}
             <div>
               <label htmlFor="email" className="mb-1.5 block text-sm font-semibold">Email address</label>
