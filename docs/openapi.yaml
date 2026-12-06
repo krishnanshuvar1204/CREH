@@ -647,11 +647,56 @@ paths:
       responses:
         "200": { description: Request }
         "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/received:
+    post:
+      tags: [Requests]
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      summary: "Borrower says they received the item (deposit must be paid). Does not start the loan by itself: unless the owner confirms or objects within PICKUP_CONFIRM_WINDOW_HOURS, the sweep records the handover."
+      responses:
+        "200": { description: Request }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/not-received:
+    post:
+      tags: [Requests]
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      summary: "Owner objects to the borrower's 'received' claim. The claim then no longer starts the loan."
+      responses:
+        "200": { description: Request }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+  /requests/{requestId}/no-show:
+    post:
+      tags: [Requests]
+      parameters: [{ $ref: "#/components/parameters/requestId" }]
+      summary: "Owner reports the borrower never collected an approved item: APPROVED to CANCELLED, deposit refunded in full. Allowed NO_SHOW_REPORT_AFTER_HOURS after the requested start."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                penalize:
+                  type: boolean
+                  default: false
+                  description: "Opt-in. Only when true is the borrower's reputation lowered. Reporting alone never does."
+      responses:
+        "200": { description: Request }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
   /requests/{requestId}/return:
     post:
       tags: [Requests]
       parameters: [{ $ref: "#/components/parameters/requestId" }]
-      summary: "Requester: ACTIVE or OVERDUE to RETURNED_PENDING_REVIEW."
+      summary: "Requester: ACTIVE or OVERDUE to RETURNED_PENDING_REVIEW. When a deposit is held at least one photo (evidenceBase64, up to 3) is required; the owner sees them."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                evidenceBase64: { type: array, maxItems: 3, items: { type: string } }
       responses:
         "200": { description: Request }
         "409": { $ref: "#/components/responses/Error409" }
@@ -1126,6 +1171,7 @@ paths:
               properties:
                 ownerPercent: { type: integer, minimum: 0, maximum: 100, description: "0 = full refund to the borrower, 100 = owner keeps all. The legacy boolean `refundRequester` is still accepted." }
                 adminNotes: { type: string, maxLength: 2000 }
+                itemRecovered: { type: boolean, description: "Admin confirms the owner has the item back. Required for ownerPercent 0 when the borrower never recorded a return (otherwise 409)." }
       responses:
         "200": { description: Resolved }
         "400": { $ref: "#/components/responses/Error400" }

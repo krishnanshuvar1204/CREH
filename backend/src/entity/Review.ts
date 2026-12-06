@@ -25,6 +25,10 @@ export class Review {
     @Column("text")
     comment: string;
 
+    // Reviews are blind: hidden (and not counted in reputation) until both sides reviewed, or REVIEW_REVEAL_DAYS passed.
+    @Column({ type: "timestamptz", nullable: true })
+    revealed_at: Date | null;
+
     @CreateDateColumn()
     created_at: Date;
 }

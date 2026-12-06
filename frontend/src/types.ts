@@ -75,6 +75,9 @@ export interface ExchangeRequest {
   deposit_paid: boolean;
   deposit: DepositSummary | null;
   status_reason: string | null;
+  return_evidence_urls?: string[];
+  borrower_confirmed_pickup_at?: string | null;
+  pickup_denied_at?: string | null;
   requested_start: string | null;
   requested_end: string | null;
   due_date: string | null;
@@ -127,6 +130,8 @@ export interface Dispute extends DisputeBase {
 export interface AdminDispute extends DisputeBase {
   raised_by: { id: number; name: string; role: "owner" | "requester" };
   request: { id: number; status: RequestStatus; due_date: string | null; returned_at: string | null };
+  // True once the borrower recorded a return (or an admin confirmed the owner has the item back).
+  item_returned: boolean;
   resource: { id: number; title: string };
   owner: { id: number; name: string };
   borrower: { id: number; name: string };
@@ -192,7 +197,12 @@ export type NotificationType =
   | "moderation_notice"
   | "deposit_refunded"
   | "request_expired"
-  | "settlement_proposed";
+  | "settlement_proposed"
+  | "pickup_reminder"
+  | "payment_reminder"
+  | "no_show_reported"
+  | "handover_claimed"
+  | "handover_disputed";
 
 export interface AppNotification {
   id: number;

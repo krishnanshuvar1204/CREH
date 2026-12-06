@@ -44,6 +44,7 @@ export default function AdminDashboard() {
   const [ruling, setRuling] = useState<AdminDispute | null>(null);
   const [percent, setPercent] = useState(0);
   const [notes, setNotes] = useState("");
+  const [itemRecovered, setItemRecovered] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [paying, setPaying] = useState<Payout | null>(null);
   const [payNote, setPayNote] = useState("");
@@ -106,15 +107,19 @@ export default function AdminDashboard() {
     // Start from what the parties themselves proposed, otherwise a full refund.
     setPercent(dispute.proposed_owner_percent ?? 0);
     setNotes("");
+    setItemRecovered(false);
     setError("");
   };
+
+  // No recorded return and a full refund asked for: the admin must confirm the owner really has the item back.
+  const needsRecoveryConfirm = !!ruling && !ruling.item_returned && percent === 0;
 
   const handleResolve = async () => {
     if (!ruling) return;
     setSubmitting(true);
     setError("");
     try {
-      await api.post(`/disputes/${ruling.id}/resolve`, { ownerPercent: percent, adminNotes: notes.trim() });
+      await api.post(`/disputes/${ruling.id}/resolve`, { ownerPercent: percent, adminNotes: notes.trim(), itemRecovered: needsRecoveryConfirm ? itemRecovered : undefined });
       setRuling(null);
       await load();
       setToast(`Case #${ruling.id} resolved.`);
@@ -406,6 +411,15 @@ export default function AdminDashboard() {
             Owner receives {percent}% <span className="font-normal text-slate-600">· {splitText(percent, ruling.deposit?.amount ?? 0)}</span>
             <input type="range" min={0} max={100} step={5} value={percent} onChange={(e) => setPercent(Number(e.target.value))} className="mt-2 w-full accent-emerald-600" />
           </label>
+          {needsRecoveryConfirm && (
+            <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950 ring-1 ring-amber-200">
+              <input type="checkbox" checked={itemRecovered} onChange={(e) => setItemRecovered(e.target.checked)} className="mt-1 size-4 accent-emerald-600" />
+              <span>
+                <span className="font-bold">The borrower never recorded a return.</span> A full refund is only possible once you have confirmed the owner has the item back.
+                Otherwise award the owner part or all of the deposit.
+              </span>
+            </label>
+          )}
           {percent > 0 && ruling.deposit && (
             <p className="mt-2 text-xs text-slate-600">The owner’s {inr(Math.round((ruling.deposit.amount * percent) / 100))} will appear under “Owner payouts” for you to pay out.</p>
           )}
@@ -429,7 +443,7 @@ export default function AdminDashboard() {
             </button>
             <button
               onClick={handleResolve}
-              disabled={submitting || notes.trim().length < 3}
+              disabled={submitting || notes.trim().length < 3 || (needsRecoveryConfirm && !itemRecovered)}
               className="flex items-center gap-2 rounded-full bg-ink px-5 py-2.5 text-sm font-bold text-white transition hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-60"
             >
               {submitting && <Loader2 className="size-4 animate-spin" />}

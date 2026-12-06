@@ -167,6 +167,15 @@ export const ownerReviewSchema = z.object({
     reason: z.string().trim().max(1000).optional(),
 });
 
+// Owner reports that the borrower never collected an approved item. `penalize` is opt-in: false by default.
+export const reportNoShowSchema = z.object({
+    penalize: z.boolean().default(false),
+});
+
+// The borrower hands the item back: photos are optional here and required by the service when a deposit is held.
+// (Express 5 leaves the body undefined when nothing was sent, hence the preprocess.)
+export const returnItemSchema = z.preprocess((v) => v ?? {}, z.object({ evidenceBase64: z.array(imageData).max(3).optional() }));
+
 // ---- Disputes ----
 const evidenceImages = z.array(imageData).max(3).optional();
 export const openDisputeSchema = z.object({
@@ -187,9 +196,11 @@ export const resolveDisputeSchema = z
         ownerPercent: ownerPercent.optional(),
         refundRequester: z.boolean().optional(),
         adminNotes: z.string().trim().max(2000).optional(),
+        // The admin confirms the owner has the item back (needed for a full refund when no return is recorded).
+        itemRecovered: z.boolean().optional(),
     })
     .refine((v) => v.ownerPercent !== undefined || v.refundRequester !== undefined, { message: "Provide ownerPercent" })
-    .transform((v) => ({ ownerPercent: v.ownerPercent ?? (v.refundRequester ? 0 : 100), adminNotes: v.adminNotes }));
+    .transform((v) => ({ ownerPercent: v.ownerPercent ?? (v.refundRequester ? 0 : 100), adminNotes: v.adminNotes, itemRecovered: v.itemRecovered }));
 export const disputesQuerySchema = z.object({ state: z.enum(["open", "resolved"]).default("open") });
 export const payoutsQuerySchema = z.object({ state: z.enum(["pending", "paid"]).default("pending") });
 export const payoutPaidSchema = z.object({ note: z.string().trim().max(500).optional() });

@@ -28,8 +28,20 @@ export const pickupRequest = async (req: Request, res: Response) => {
     res.json(view(req, await requestService.pickupRequest(req.user!.id, requestId(req))));
 };
 
+export const confirmReceived = async (req: Request, res: Response) => {
+    res.json(view(req, await requestService.confirmReceived(req.user!.id, requestId(req))));
+};
+
+export const denyReceived = async (req: Request, res: Response) => {
+    res.json(view(req, await requestService.denyReceived(req.user!.id, requestId(req))));
+};
+
+export const reportNoShow = async (req: Request, res: Response) => {
+    res.json(view(req, await requestService.reportNoShow(req.user!.id, requestId(req), req.valid!.body)));
+};
+
 export const returnResource = async (req: Request, res: Response) => {
-    res.json(view(req, await requestService.returnResource(req.user!.id, requestId(req))));
+    res.json(view(req, await requestService.returnResource(req.user!.id, requestId(req), req.valid!.body)));
 };
 
 // Owner reviews a return: "ok" completes the exchange and refunds the deposit; "not ok" opens a dispute case.
@@ -81,9 +93,15 @@ export const getDisputes = async (req: Request, res: Response) => {
 };
 
 export const resolveDispute = async (req: Request, res: Response) => {
-    const { ownerPercent, adminNotes } = req.valid!.body;
-    const result = await disputeService.adminResolve(req.user!.id, req.valid!.params.disputeId, ownerPercent, adminNotes);
-    await adminService.audit(req.user!.id, "dispute.resolve", "dispute", req.valid!.params.disputeId, `owner ${ownerPercent}%${adminNotes ? `: ${adminNotes}` : ""}`);
+    const { ownerPercent, adminNotes, itemRecovered } = req.valid!.body;
+    const result = await disputeService.adminResolve(req.user!.id, req.valid!.params.disputeId, ownerPercent, adminNotes, itemRecovered);
+    await adminService.audit(
+        req.user!.id,
+        "dispute.resolve",
+        "dispute",
+        req.valid!.params.disputeId,
+        `owner ${ownerPercent}%${itemRecovered ? " (admin confirmed the item is back)" : ""}${adminNotes ? `: ${adminNotes}` : ""}`
+    );
     res.json(result);
 };
 

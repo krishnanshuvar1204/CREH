@@ -22,6 +22,11 @@ export enum NotificationType {
     DEPOSIT_REFUNDED = "deposit_refunded", // borrower: (part of) the deposit is on its way back
     REQUEST_EXPIRED = "request_expired", // requester: nobody answered in time
     SETTLEMENT_PROPOSED = "settlement_proposed", // the other party of a dispute proposed a split
+    PICKUP_REMINDER = "pickup_reminder", // owner + borrower: an approved, paid request is about to be auto-cancelled
+    PAYMENT_REMINDER = "payment_reminder", // borrower: the deposit must be paid soon or the approval is cancelled
+    NO_SHOW_REPORTED = "no_show_reported", // borrower: the owner reported that you did not collect the item
+    HANDOVER_CLAIMED = "handover_claimed", // owner: the borrower says they received the item; confirm or object
+    HANDOVER_DISPUTED = "handover_disputed", // borrower: the owner says the handover has not happened
 }
 
 export enum EmailStatus {

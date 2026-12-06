@@ -35,7 +35,9 @@ import {
 import {
     approveRequest,
     cancelRequest,
+    confirmReceived,
     createRequest,
+    denyReceived,
     acceptSettlement,
     escalateDispute,
     getDisputes,
@@ -48,6 +50,7 @@ import {
     pickupRequest,
     proposeSettlement,
     rejectRequest,
+    reportNoShow,
     resolveDispute,
     respondToDispute,
     returnResource,
@@ -134,9 +137,12 @@ router.post("/requests/:requestId/approve", requireAuth, requestIdParams, approv
 router.post("/requests/:requestId/reject", requireAuth, requestIdParams, rejectRequest);
 router.post("/requests/:requestId/cancel", requireAuth, requestIdParams, cancelRequest);
 router.post("/requests/:requestId/pickup", requireAuth, requestIdParams, pickupRequest);
+router.post("/requests/:requestId/received", requireAuth, requestIdParams, confirmReceived);
+router.post("/requests/:requestId/not-received", requireAuth, requestIdParams, denyReceived);
+router.post("/requests/:requestId/no-show", requireAuth, requestIdParams, validate(schemas.reportNoShowSchema), reportNoShow);
 router.post("/create-order", requireAuth, validate(schemas.createOrderSchema), createOrder);
 router.post("/verify-payment", requireAuth, validate(schemas.verifyPaymentSchema), verifyPayment);
-router.post("/requests/:requestId/return", requireAuth, requestIdParams, returnResource);
+router.post("/requests/:requestId/return", requireAuth, requestIdParams, validate(schemas.returnItemSchema), returnResource);
 
 // ---- Disputes: either party opens a case, the other responds, they can settle, or an admin decides ----
 const disputeIdParams = validate(schemas.idParam("disputeId"), "params");

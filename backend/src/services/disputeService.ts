@@ -220,14 +220,16 @@ export const escalateToAdmin = async (userId: number, disputeId: number) => {
 
 // ---- Admin ----
 
-export const adminResolve = async (adminId: number, disputeId: number, ownerPercent: number, notes?: string) => {
+// `itemRecovered`: the admin confirms the owner has the item back. Needed to rule a full refund for the borrower when
+// the system has no record of a return (see finalize).
+export const adminResolve = async (adminId: number, disputeId: number, ownerPercent: number, notes?: string, itemRecovered?: boolean) => {
     const d = await loadDispute(disputeId);
     assertOpen(d);
     // Fairness: the other side gets its response window before anyone rules (unless escalated after negotiation).
     if (!d.escalated_at && d.response_due_at && !d.responded_at && d.response_due_at.getTime() > Date.now()) {
         throw conflict(`The other party has until ${d.response_due_at.toISOString()} to respond`);
     }
-    await finalize(d.id, ownerPercent, DisputeResolution.ADMIN, "admin", adminId, notes);
+    await finalize(d.id, ownerPercent, DisputeResolution.ADMIN, "admin", adminId, notes, itemRecovered);
     return { message: "Dispute resolved", dispute: await loadDispute(d.id) };
 };
 
@@ -238,7 +240,8 @@ const finalize = async (
     resolution: DisputeResolution,
     actor: Extract<Actor, "admin" | "system">,
     adminId: number | null,
-    notes: string | undefined
+    notes: string | undefined,
+    itemRecovered?: boolean
 ) => {
     if (!Number.isInteger(ownerPercent) || ownerPercent < 0 || ownerPercent > 100) throw badRequest("Owner share must be a whole number from 0 to 100");
     const d = await loadDispute(disputeId);
@@ -247,6 +250,16 @@ const finalize = async (
     const request = await runLocked(actor, d.request.id, ownerPercent === 0 ? "resolve_refund" : "resolve_to_owner", async ({ em, request, resource, next }) => {
         const locked = await em.createQueryBuilder(Dispute, "x").setLock("pessimistic_write").where("x.id = :id", { id: disputeId }).getOne();
         if (!locked || locked.status !== "OPEN") throw conflict("This case is already resolved");
+
+        // A ruling must not hand the borrower a full refund and relist the item while the owner may not have it back.
+        // `returned_at` is the borrower's own "I returned it" (or the admin's confirmation below).
+        const itemBack = request.returned_at !== null || itemRecovered === true;
+        if (resolution === DisputeResolution.ADMIN && ownerPercent === 0 && !itemBack) {
+            throw conflict(
+                "The borrower has no recorded return of this item. Confirm the owner has it back, or award the owner part or all of the deposit."
+            );
+        }
+        if (request.returned_at === null && itemRecovered === true) request.returned_at = new Date();
 
         request.status = next();
         await em.save(request);
@@ -259,8 +272,9 @@ const finalize = async (
         await em.save(locked);
 
         paymentId = (await settleDeposit(em, request.id, ownerPercent))?.id ?? null;
-        // Lost or damaged items stay off the listings until the owner resumes them.
-        await em.update(Resource, { id: resource.id }, { availability: ownerPercent === 0 ? ResourceAvailability.AVAILABLE : ResourceAvailability.UNAVAILABLE });
+        // Only an item that is known to be back, with nothing owed for it, goes straight back on the listings.
+        // Anything else stays off until the owner resumes it themselves.
+        await em.update(Resource, { id: resource.id }, { availability: ownerPercent === 0 && itemBack ? ResourceAvailability.AVAILABLE : ResourceAvailability.UNAVAILABLE });
     });
 
     if (paymentId !== null) await afterSettlement(paymentId);
@@ -345,6 +359,7 @@ export const listDisputesForAdmin = async (state: "open" | "resolved") => {
             ...withEvidence(d),
             raised_by: { id: d.raised_by.id, name: d.raised_by.name, role: openedByRole(d, req) },
             request: { id: req.id, status: req.status, due_date: req.due_date, returned_at: req.returned_at },
+            item_returned: req.returned_at !== null,
             resource: { id: req.resource.id, title: req.resource.title },
             owner: { id: req.resource.owner.id, name: req.resource.owner.name },
             borrower: { id: req.requester.id, name: req.requester.name },

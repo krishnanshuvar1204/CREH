@@ -79,8 +79,31 @@ export const env = {
     // start date; without a start date (donations) it is cancelled this many days after approval.
     NO_SHOW_GRACE_HOURS: parseFloat(process.env.NO_SHOW_GRACE_HOURS || "48"),
     APPROVED_PICKUP_DAYS: parseInt(process.env.APPROVED_PICKUP_DAYS || "7", 10),
+    // Warn the parties this many hours before an approved request is auto-cancelled (unpaid deposit / no handover).
+    PICKUP_WARN_HOURS: parseFloat(process.env.PICKUP_WARN_HOURS || "24"),
+    // The owner may report a no-show this many hours after the requested start (donations: after approval). Always
+    // earlier than the automatic cancellation, so the owner has a window to decide before the system does.
+    NO_SHOW_REPORT_AFTER_HOURS: parseFloat(process.env.NO_SHOW_REPORT_AFTER_HOURS || "24"),
+    // The borrower says "I received it": unless the owner objects within this many hours, the handover counts as done.
+    PICKUP_CONFIRM_WINDOW_HOURS: parseFloat(process.env.PICKUP_CONFIRM_WINDOW_HOURS || "24"),
+    // Reputation points removed by ONE no-show the owner chose to penalise (fades with the same half-life as reviews),
+    // and the most that no-shows can ever take off in total.
+    NO_SHOW_REPUTATION_PENALTY: parseFloat(process.env.NO_SHOW_REPUTATION_PENALTY || "0.25"),
+    NO_SHOW_PENALTY_CAP: parseFloat(process.env.NO_SHOW_PENALTY_CAP || "1"),
+    // An admin ruled clearly (more than half the deposit) against this user in a dispute: each such case takes this much
+    // off their score (fading like reviews), capped in total.
+    DISPUTE_LOSS_PENALTY: parseFloat(process.env.DISPUTE_LOSS_PENALTY || "0.3"),
+    DISPUTE_LOSS_PENALTY_CAP: parseFloat(process.env.DISPUTE_LOSS_PENALTY_CAP || "1"),
+    // Anti-farming: at most this many exchanges, and this many reviews, from ONE other person count toward a score.
+    REPUTATION_MAX_PER_COUNTERPARTY: parseInt(process.env.REPUTATION_MAX_PER_COUNTERPARTY || "2", 10),
+    // Reviews are hidden until both sides have reviewed, or this many days have passed (stops retaliation).
+    REVIEW_REVEAL_DAYS: parseInt(process.env.REVIEW_REVEAL_DAYS || "14", 10),
     // If the owner neither confirms nor disputes a return within this many hours it completes automatically.
     OWNER_REVIEW_WINDOW_HOURS: parseFloat(process.env.OWNER_REVIEW_WINDOW_HOURS || "72"),
+    // A return that comes with a HELD DEPOSIT is only completed (and refunded) by silence after this many days, not after
+    // OWNER_REVIEW_WINDOW_HOURS: a borrower can claim "returned" without handing anything back, so the owner gets much
+    // longer, and repeated reminders, before the money is released. Returns without a deposit keep the short window.
+    OWNER_REVIEW_MAX_DAYS: parseInt(process.env.OWNER_REVIEW_MAX_DAYS || "14", 10),
     // The owner may claim a non-return once the loan is this many days overdue.
     NON_RETURN_CLAIM_DAYS: parseInt(process.env.NON_RETURN_CLAIM_DAYS || "3", 10),
     // The other party of a dispute has this many hours to respond before an admin may decide.

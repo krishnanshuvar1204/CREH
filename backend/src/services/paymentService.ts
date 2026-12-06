@@ -119,6 +119,10 @@ const lockRequestRow = async (em: EntityManager, id: number) => {
     return r;
 };
 
+// An order can still receive money while CREATED, and also after the sweep gave up on it (FAILED): the Razorpay order
+// itself never expires, so a late payment must be held or refunded, never ignored.
+const ACCEPTS_CAPTURE: PaymentStatus[] = [PaymentStatus.CREATED, PaymentStatus.FAILED];
+
 export type CaptureOutcome = "held" | "refunded_instead" | "already_processed";
 
 // Records a confirmed payment. Lock order is always request -> payment (matches the lifecycle actions).
@@ -129,7 +133,7 @@ const applyCapture = async (orderId: string, razorpayPaymentId: string): Promise
         const request = await lockRequestRow(em, row.request.id);
         const payment = await em.createQueryBuilder(Payment, "p").setLock("pessimistic_write").where("p.id = :id", { id: row.id }).getOne();
         if (!payment) throw notFound("Unknown payment order");
-        if (payment.status !== PaymentStatus.CREATED) {
+        if (!ACCEPTS_CAPTURE.includes(payment.status)) {
             return { outcome: "already_processed" as CaptureOutcome, paymentId: payment.id, requestId: request.id };
         }
 
@@ -182,7 +186,7 @@ const applyCapture = async (orderId: string, razorpayPaymentId: string): Promise
 const confirmAndApply = async (orderId: string, razorpayPaymentId: string) => {
     const row = await payments().findOne({ where: { razorpay_order_id: orderId }, relations: ["request"] });
     if (!row) throw notFound("Unknown payment order");
-    if (row.status !== PaymentStatus.CREATED) return { outcome: "already_processed" as CaptureOutcome, paymentId: row.id, requestId: row.request.id };
+    if (!ACCEPTS_CAPTURE.includes(row.status)) return { outcome: "already_processed" as CaptureOutcome, paymentId: row.id, requestId: row.request.id };
 
     const razorpay = getRazorpayClient();
     let live = await razorpay.payments.fetch(razorpayPaymentId);

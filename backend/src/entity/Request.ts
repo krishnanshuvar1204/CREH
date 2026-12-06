@@ -21,6 +21,8 @@ export enum RequestStatus {
 }
 
 @Entity("requests")
+// Reputation: penalised no-shows of one borrower.
+@Index("IDX_requests_no_show_penalty", ["requester"], { where: `"no_show_penalty" = true` })
 // Overdue sweep: only live loans are scanned.
 @Index("IDX_requests_due_active", ["due_date"], { where: `"status" = 'ACTIVE'` })
 // Defence in depth for approval races: an item can be occupied by at most one exchange at a time.
@@ -83,6 +85,27 @@ export class Request {
     // Why the system ended this request (auto-expiry, no payment, no pickup...). null for manual actions.
     @Column({ type: "varchar", length: 200, nullable: true })
     status_reason: string | null;
+
+    // The borrower says they received the item (two-sided handover). Unless the owner objects (pickup_denied_at) within
+    // PICKUP_CONFIRM_WINDOW_HOURS, the sweep treats the handover as done. Also blocks the borrower from cancelling.
+    @Column({ type: "timestamptz", nullable: true })
+    borrower_confirmed_pickup_at: Date | null;
+
+    // The owner objected: "that did not happen". The borrower's claim then no longer activates the loan.
+    @Column({ type: "timestamptz", nullable: true })
+    pickup_denied_at: Date | null;
+
+    // Photos the borrower attached when they said they returned the item (required when a deposit is held).
+    @Column("text", { array: true, default: () => "'{}'" })
+    return_evidence_urls: string[];
+
+    // Set when the OWNER reports that the borrower never collected the item (never set by the timeout sweep).
+    @Column({ type: "timestamptz", nullable: true })
+    no_show_reported_at: Date | null;
+
+    // True only if the owner also chose to lower the borrower's reputation for it. Opt-in, never automatic.
+    @Column({ default: false })
+    no_show_penalty: boolean;
 
     @OneToMany(() => Payment, (p) => p.request)
     payments: Payment[];

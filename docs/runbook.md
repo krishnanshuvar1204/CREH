@@ -33,7 +33,7 @@ Required or strongly recommended:
 | `MAPBOX_ACCESS_TOKEN` | Optional server-side geocoding |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Deposits (INR). Without them paying a deposit returns 503; everything else works. Use live keys only in production. |
 | `RAZORPAY_WEBHOOK_SECRET` | Dashboard > Webhooks: URL `https://<api>/api/webhooks/razorpay`, events `payment.authorized`, `payment.captured`, `order.paid`, `refund.created`, `refund.processed`. Recovers payments when the browser closes before confirming. |
-| `REQUEST_EXPIRY_HOURS` (72), `PAYMENT_WINDOW_HOURS` (48), `NO_SHOW_GRACE_HOURS` (48), `APPROVED_PICKUP_DAYS` (7), `OWNER_REVIEW_WINDOW_HOURS` (72), `NON_RETURN_CLAIM_DAYS` (3), `DISPUTE_RESPONSE_HOURS` (48) | Exchange timeouts, enforced by the reminder sweep. Fractions are allowed (handy for testing). |
+| `REQUEST_EXPIRY_HOURS` (72), `PAYMENT_WINDOW_HOURS` (48), `NO_SHOW_GRACE_HOURS` (48), `APPROVED_PICKUP_DAYS` (7), `PICKUP_WARN_HOURS` (24), `NO_SHOW_REPORT_AFTER_HOURS` (24), `PICKUP_CONFIRM_WINDOW_HOURS` (24), `OWNER_REVIEW_WINDOW_HOURS` (72), `OWNER_REVIEW_MAX_DAYS` (14), `DISPUTE_LOSS_PENALTY` (0.3), `DISPUTE_LOSS_PENALTY_CAP` (1), `REPUTATION_MAX_PER_COUNTERPARTY` (2), `REVIEW_REVEAL_DAYS` (14), `NON_RETURN_CLAIM_DAYS` (3), `DISPUTE_RESPONSE_HOURS` (48) | Exchange timeouts, enforced by the reminder sweep. Fractions are allowed (handy for testing). |
 
 ### Deposits, refunds and payouts
 - The owner sets the deposit on the listing; it is copied onto each request. The borrower pays it into the platform's Razorpay account and it is **held**.

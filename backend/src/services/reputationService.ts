@@ -3,6 +3,7 @@ import { AppDataSource } from "../data-source";
 import { Request, RequestStatus } from "../entity/Request";
 import { Review } from "../entity/Review";
 import { User, VerificationStatus } from "../entity/User";
+import { env } from "../config/env";
 import { cacheDel, cacheGet, cacheSet } from "../lib/cache";
 import { notFound } from "../lib/errors";
 import { logger } from "../lib/logger";
@@ -15,12 +16,17 @@ export const FINISHED_STATUSES = [
 ];
 
 // ---- Formula (FR-F-2) ----
-// score = clamp( bayesianRating + completionBonus + verificationBonus , 0, 5 )
+// score = clamp( bayesianRating + completionBonus + verificationBonus - penalties , 0, 5 )
 //  - bayesianRating: time-weighted mean of received ratings, pulled toward PRIOR_RATING by PRIOR_WEIGHT
 //    virtual reviews, so one 5-star review does not outrank twenty 4.8s. Review weight halves every
 //    HALF_LIFE_DAYS, so recent behaviour counts more.
 //  - completionBonus: 0.2 * log10(1 + completed exchanges), capped at 0.4 (diminishing returns).
 //  - verificationBonus: +0.05 verified email, +0.2 community verified.
+//  - penalties: subtracted. (a) no-shows an owner explicitly chose to penalise (a timeout never does), each
+//    NO_SHOW_REPUTATION_PENALTY; (b) admin-decided disputes lost by a clear margin, each DISPUTE_LOSS_PENALTY.
+//    Both fade with the same half-life as reviews and are capped separately.
+//  - anti-farming: at most REPUTATION_MAX_PER_COUNTERPARTY exchanges and reviews from one other person count, only
+//    revealed (blind) reviews count, and an exchange you LOST an admin dispute on gives you no completion credit.
 export const PRIOR_RATING = 4.0;
 export const PRIOR_WEIGHT = 3;
 export const HALF_LIFE_DAYS = 365;
@@ -30,7 +36,8 @@ export const computeScore = (
     ratings: { rating: number; created_at: Date }[],
     completed: number,
     status: VerificationStatus,
-    now = new Date()
+    now = new Date(),
+    penalties: { noShows?: Date[]; disputeLosses?: Date[] } = {}
 ): number => {
     let weightSum = PRIOR_WEIGHT;
     let ratingSum = PRIOR_RATING * PRIOR_WEIGHT;
@@ -43,7 +50,18 @@ export const computeScore = (
     const completionBonus = Math.min(COMPLETION_BONUS_MAX, 0.2 * Math.log10(1 + completed));
     const verificationBonus =
         status === VerificationStatus.COMMUNITY_VERIFIED ? 0.2 : status === VerificationStatus.UNVERIFIED ? 0 : 0.05;
-    const score = ratingSum / weightSum + completionBonus + verificationBonus;
+    const faded = (events: Date[] | undefined, each: number, cap: number) => {
+        let total = 0;
+        for (const at of events ?? []) {
+            const ageDays = Math.max(0, (now.getTime() - at.getTime()) / 86_400_000);
+            total += each * Math.pow(0.5, ageDays / HALF_LIFE_DAYS);
+        }
+        return Math.min(cap, total);
+    };
+    const penalty =
+        faded(penalties.noShows, env.NO_SHOW_REPUTATION_PENALTY, env.NO_SHOW_PENALTY_CAP) +
+        faded(penalties.disputeLosses, env.DISPUTE_LOSS_PENALTY, env.DISPUTE_LOSS_PENALTY_CAP);
+    const score = ratingSum / weightSum + completionBonus + verificationBonus - penalty;
     return Math.round(Math.min(5, Math.max(0, score)) * 100) / 100;
 };
 
@@ -79,25 +97,71 @@ export const computeBadges = (status: VerificationStatus, s: Stats): Badge[] => 
 };
 
 // ---- Stats ----
-const loadStats = async (userId: number) => {
+// "User $1 LOST an admin-decided dispute on request r": the other side raised it and the admin gave them clearly more
+// than half the deposit. Raising a case is never penalised, and a negotiated settlement is not a verdict, so only
+// ADMIN rulings count. Needs `d` (the dispute) and `r` (the request) in scope.
+const lostAdminDispute = (user: string) => `(
+    d.id IS NOT NULL AND d."raisedById" <> ${user}
+    AND (CASE WHEN d."raisedById" = r.owner_id THEN d.resolved_owner_percent ELSE 100 - d.resolved_owner_percent END) > 50
+)`;
+
+export const loadStats = async (userId: number) => {
+    // Completed exchanges, minus the ones this user lost a ruling on, and with at most N per counterparty so two
+    // accounts cannot pump each other's score by trading the same item back and forth.
     const rows: { completed: string; given: string; donated: string }[] = await AppDataSource.query(
-        `SELECT
-            COUNT(*) AS completed,
-            COUNT(*) FILTER (WHERE r.owner_id = $1) AS given,
-            COUNT(*) FILTER (WHERE r.owner_id = $1 AND res.resource_type = 'DONATION') AS donated
-         FROM requests r
-         JOIN resources res ON res.id = r."resourceId"
-         WHERE (r.owner_id = $1 OR r."requesterId" = $1) AND r.status = ANY($2)`,
-        [userId, FINISHED_STATUSES]
+        `WITH mine AS (
+             SELECT r.id,
+                    CASE WHEN r.owner_id = $1 THEN r."requesterId" ELSE r.owner_id END AS other_id,
+                    (r.owner_id = $1) AS as_owner,
+                    (res.resource_type = 'DONATION') AS donation
+               FROM requests r
+               JOIN resources res ON res.id = r."resourceId"
+               LEFT JOIN disputes d ON d."requestId" = r.id AND d.status = 'RESOLVED' AND d.resolution = 'ADMIN'
+              WHERE (r.owner_id = $1 OR r."requesterId" = $1) AND r.status = ANY($2)
+                AND NOT ${lostAdminDispute("$1")}
+         ), ranked AS (
+             SELECT *, ROW_NUMBER() OVER (PARTITION BY other_id ORDER BY id) AS rn FROM mine
+         )
+         SELECT COUNT(*) FILTER (WHERE rn <= $3) AS completed,
+                COUNT(*) FILTER (WHERE rn <= $3 AND as_owner) AS given,
+                COUNT(*) FILTER (WHERE rn <= $3 AND as_owner AND donation) AS donated
+           FROM ranked`,
+        [userId, FINISHED_STATUSES, env.REPUTATION_MAX_PER_COUNTERPARTY]
     );
-    const reviews = await AppDataSource.getRepository(Review).find({
-        where: { reviewee: { id: userId } },
-        select: { id: true, rating: true, created_at: true },
-    });
+
+    // Only revealed (blind) reviews count, and only the latest N from any single reviewer.
+    const reviews: { id: number; rating: number; created_at: Date }[] = await AppDataSource.query(
+        `SELECT id, rating, created_at FROM (
+             SELECT v.id, v.rating, v.created_at,
+                    ROW_NUMBER() OVER (PARTITION BY v."reviewerId" ORDER BY v.created_at DESC, v.id DESC) AS rn
+               FROM reviews v
+              WHERE v."revieweeId" = $1 AND v.revealed_at IS NOT NULL
+         ) q WHERE rn <= $2`,
+        [userId, env.REPUTATION_MAX_PER_COUNTERPARTY]
+    );
+
+    const noShowRows: { at: Date }[] = await AppDataSource.query(
+        `SELECT no_show_reported_at AS at FROM requests
+          WHERE "requesterId" = $1 AND no_show_penalty = true AND no_show_reported_at IS NOT NULL`,
+        [userId]
+    );
+    const lossRows: { at: Date }[] = await AppDataSource.query(
+        `SELECT d.resolved_at AS at
+           FROM disputes d JOIN requests r ON r.id = d."requestId"
+          WHERE d.status = 'RESOLVED' AND d.resolution = 'ADMIN' AND d.resolved_at IS NOT NULL
+            AND (r.owner_id = $1 OR r."requesterId" = $1)
+            AND ${lostAdminDispute("$1")}`,
+        [userId]
+    );
+
     const review_count = reviews.length;
     const average_rating = review_count ? reviews.reduce((a, r) => a + r.rating, 0) / review_count : null;
     return {
-        reviews,
+        reviews: reviews.map((v) => ({ rating: v.rating, created_at: new Date(v.created_at) })),
+        penalties: {
+            noShows: noShowRows.map((r) => new Date(r.at)),
+            disputeLosses: lossRows.map((r) => new Date(r.at)),
+        },
         stats: {
             completed: Number(rows[0].completed),
             given: Number(rows[0].given),
@@ -108,7 +172,7 @@ const loadStats = async (userId: number) => {
     };
 };
 
-const cacheKey = (userId: number) => `reputation:v3:${userId}`;
+const cacheKey = (userId: number) => `reputation:v4:${userId}`;
 const CACHE_TTL_S = 300;
 
 export interface Reputation {
@@ -127,8 +191,8 @@ export interface Reputation {
 export const recomputeReputation = async (userId: number): Promise<Reputation | null> => {
     const user = await AppDataSource.getRepository(User).findOneBy({ id: userId });
     if (!user) return null;
-    const { reviews, stats } = await loadStats(userId);
-    const score = computeScore(reviews as Review[], stats.completed, user.verification_status);
+    const { reviews, stats, penalties } = await loadStats(userId);
+    const score = computeScore(reviews, stats.completed, user.verification_status, new Date(), penalties);
     await AppDataSource.getRepository(User).update({ id: userId }, { reputation_score: score });
     const rep: Reputation = {
         user_id: userId,

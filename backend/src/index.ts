@@ -54,6 +54,7 @@ const IMAGE_BODY_ROUTES = [
     /^\/api\/resources\/\d+\/images\/?$/,
     /^\/api\/requests\/\d+\/messages\/?$/,
     /^\/api\/requests\/\d+\/disputes\/?$/, // evidence photos
+    /^\/api\/requests\/\d+\/return\/?$/, // return photos
     /^\/api\/disputes\/\d+\/respond\/?$/,
 ];
 const largeJson = express.json({ limit: "12mb" });

@@ -11,6 +11,9 @@ import { conflict, forbidden } from "../lib/errors";
 // Nothing waits forever (system actor, see services/lifecycleService.ts):
 //   PENDING --(no answer)--> EXPIRED      APPROVED --(unpaid / no pickup)--> CANCELLED (deposit refunded)
 //   RETURNED_PENDING_REVIEW --(owner silent)--> COMPLETED (deposit refunded)
+// Handover: the owner confirms it (pickup), or the borrower says "I received it" (confirm_received) and the owner does
+// not object in time (system auto_pickup). A borrower who has paid cannot simply cancel once the pickup date started.
+// An owner who is sure the borrower never came can end it sooner with report_no_show (APPROVED -> CANCELLED, refunded).
 // Either party can open a dispute: the owner after a return or once a loan is overdue (non-return), the borrower
 // while holding the item. Resolution (admin decision or accepted settlement) moves the deposit: see paymentService.
 // A request with no deposit simply never pays one.
@@ -33,7 +36,12 @@ export type Action =
     | "auto_cancel"
     | "auto_complete"
     | "claim_non_return"
-    | "report_issue_borrower";
+    | "report_issue_borrower"
+    | "report_no_show"
+    | "confirm_received"
+    | "deny_received"
+    | "auto_pickup"
+    | "auto_pickup_donation";
 
 interface Rule {
     action: Action;
@@ -48,6 +56,14 @@ export const RULES: Rule[] = [
     { action: "cancel", actor: "requester", from: [S.PENDING, S.APPROVED], to: S.CANCELLED },
     { action: "cancel", actor: "owner", from: [S.APPROVED], to: S.CANCELLED },
     { action: "pickup", actor: "owner", from: [S.APPROVED], to: S.ACTIVE },
+    // Two-sided handover: the borrower can say "I have it" and the owner can object. Neither changes the status by itself;
+    // an unobjected claim is turned into pickup by the sweep (auto_pickup*), exactly like the owner's own confirmation.
+    { action: "confirm_received", actor: "requester", from: [S.APPROVED], to: S.APPROVED },
+    { action: "deny_received", actor: "owner", from: [S.APPROVED], to: S.APPROVED },
+    { action: "auto_pickup", actor: "system", from: [S.APPROVED], to: S.ACTIVE },
+    { action: "auto_pickup_donation", actor: "system", from: [S.APPROVED], to: S.COMPLETED },
+    // The owner says the borrower never came. Cancels and refunds in full; the reputation penalty is a separate opt-in.
+    { action: "report_no_show", actor: "owner", from: [S.APPROVED], to: S.CANCELLED },
     { action: "pickup_donation", actor: "owner", from: [S.APPROVED], to: S.COMPLETED }, // P4-04: donations skip return
     { action: "return", actor: "requester", from: [S.ACTIVE, S.OVERDUE], to: S.RETURNED_PENDING_REVIEW },
     { action: "confirm_return", actor: "owner", from: [S.RETURNED_PENDING_REVIEW], to: S.COMPLETED },

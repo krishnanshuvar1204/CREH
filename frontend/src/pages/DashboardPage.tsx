@@ -31,7 +31,7 @@ import DemoBadge from "../components/DemoBadge";
 import { isAdmin as hasAdminRole, useAuthStore } from "../stores/authStore";
 import { Link, useNavigate } from "react-router-dom";
 import ChatModal from "../components/ChatModal";
-import DisputeModal from "../components/DisputeModal";
+import DisputeModal, { PhotoPicker, usePhotos } from "../components/DisputeModal";
 import DisputePanel from "../components/DisputePanel";
 import ReviewModal from "../components/ReviewModal";
 import { BadgeChip, ReputationLine } from "../components/ReputationBadges";
@@ -68,6 +68,27 @@ const hasUnpaidDeposit = (r: any) => depositOf(r.security_deposit_amount) > 0 &&
 // The owner may claim a non-return this many days after the due date (mirrors the server's NON_RETURN_CLAIM_DAYS default).
 const NON_RETURN_CLAIM_DAYS = 3;
 const claimableFrom = (r: any) => (r.due_date ? new Date(r.due_date).getTime() + NON_RETURN_CLAIM_DAYS * 86_400_000 : Infinity);
+
+// The owner may report a no-show this many hours after the pickup date started (mirrors NO_SHOW_REPORT_AFTER_HOURS).
+// The server enforces it; this only decides whether the button is enabled.
+const NO_SHOW_REPORT_AFTER_HOURS = 24;
+const noShowReportableFrom = (r: any) => {
+  const since = r.requested_start ?? r.approved_at;
+  return since ? new Date(since).getTime() + NO_SHOW_REPORT_AFTER_HOURS * 3_600_000 : Infinity;
+};
+
+// Handover is two-sided. The borrower's claim ("I received it") is pending until the owner confirms or objects.
+const claimPending = (r: any) => !!r.borrower_confirmed_pickup_at && !r.pickup_denied_at;
+// Mirrors the server: a paying borrower cannot cancel once the pickup date started or after claiming receipt.
+const borrowerCanCancel = (r: any) => {
+  if (r.status === "PENDING") return true;
+  if (r.status !== "APPROVED") return false;
+  const started = !!r.requested_start && Date.now() >= new Date(r.requested_start).getTime();
+  return !(claimPending(r) || (r.deposit_paid && started));
+};
+
+// Mirrors the server: with a held deposit the owner has this many days before silence releases it.
+const OWNER_REVIEW_MAX_DAYS = 14;
 
 // One short line about where the deposit stands.
 const depositLine = (r: any): string => {
@@ -124,6 +145,10 @@ export default function DashboardPage() {
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
   const [openingCase, setOpeningCase] = useState<{ req: any; role: "owner" | "borrower" } | null>(null);
   const [viewingCase, setViewingCase] = useState<number | null>(null);
+  const [returning, setReturning] = useState<any>(null);
+  const returnPhotos = usePhotos();
+  const [noShowFor, setNoShowFor] = useState<any>(null);
+  const [penalize, setPenalize] = useState(false);
 
   const load = useCallback(async () => {
     if (!userId) return;
@@ -206,6 +231,20 @@ export default function DashboardPage() {
   const handleCancel = (id: number) => act(id, "cancel", "Request cancelled.");
   const handlePickup = (id: number, donation: boolean) =>
     act(id, "pickup", donation ? "Handed over. This gift is complete." : "Handover confirmed. The loan is now active.");
+  const submitNoShow = async () => {
+    const req = noShowFor;
+    if (!req) return;
+    setNoShowFor(null);
+    await act(
+      req.id,
+      "no-show",
+      penalize ? "No-show reported. The deposit is refunded and their reputation was lowered." : "No-show reported. The deposit is refunded; their reputation is unchanged.",
+      { penalize }
+    );
+    setPenalize(false);
+  };
+  const handleReceived = (id: number) => act(id, "received", "Thanks. The owner has been asked to confirm. If they do not object, the loan starts automatically.");
+  const handleNotReceived = (id: number) => act(id, "not-received", "Noted. The borrower's claim will not start the loan.");
   const handlePay = async (req: any) => {
     const key = import.meta.env.VITE_RAZORPAY_KEY_ID;
     if (!key) {
@@ -260,7 +299,27 @@ export default function DashboardPage() {
       setToast({ text: apiError(e, "Couldn’t start checkout. Please try again."), tone: "err" });
     }
   };
-  const handleReturn = (id: number) => act(id, "return", "Marked as returned. The owner will review it.");
+  // The borrower's "I returned it" is only a claim, so it carries photos (required when a deposit is held).
+  const submitReturn = async () => {
+    const req = returning;
+    if (!req) return;
+    setBusyId(req.id);
+    try {
+      const evidenceBase64 = await returnPhotos.encode();
+      await api.post(`/requests/${req.id}/return`, { evidenceBase64 });
+      setReturning(null);
+      await load();
+      setToast({ text: "Marked as returned. The owner will check it and confirm.", tone: "ok" });
+    } catch (e: any) {
+      setToast({ text: e instanceof Error && !("response" in e) ? e.message : apiError(e, "That didn’t go through. Please try again."), tone: "err" });
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const openReturn = (req: any) => {
+    returnPhotos.photos.slice().forEach((p) => returnPhotos.remove(p));
+    setReturning(req);
+  };
   const handleConfirmOk = (id: number) => act(id, "review-return", "Return confirmed. The deposit is being refunded to the borrower.", { isOk: true, reason: "" });
 
   const caseOpened = async (message: string) => {
@@ -401,9 +460,56 @@ export default function DashboardPage() {
             Pay the {inr(req.security_deposit_amount)} deposit to secure this item. It is refunded when you return it. Unpaid approvals are cancelled automatically after a couple of days.
           </p>
         )}
+        {role === "owner" && req.status === "APPROVED" && !hasUnpaidDeposit(req) && !claimPending(req) && (
+          <p className="mt-3 rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-950">
+            Confirm the pickup once you hand the item over. If the borrower never comes, you can report a no-show a day after the pickup date. Otherwise the request is cancelled automatically and their deposit refunded.
+          </p>
+        )}
+        {role === "owner" && req.status === "APPROVED" && claimPending(req) && (
+          <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            {req.requester.name} says they received this item. Confirm the pickup, or press &ldquo;Not received&rdquo; if that is not true. If you do neither the handover is recorded automatically a day after their claim.
+          </p>
+        )}
+        {role === "borrower" && req.status === "APPROVED" && claimPending(req) && (
+          <p className="mt-3 rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-950">
+            You said you received this item. Waiting for the owner to confirm; if they do not object the loan starts automatically.
+          </p>
+        )}
+        {req.status === "APPROVED" && req.pickup_denied_at && (
+          <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-900">
+            {role === "owner" ? "You said this was not handed over." : "The owner says this was not handed over. Please sort it out in the chat."}
+          </p>
+        )}
+        {req.status === "CANCELLED" && req.no_show_reported_at && (
+          <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600">
+            {role === "owner"
+              ? `You reported a no-show${req.no_show_penalty ? " and lowered their reputation" : ""}.`
+              : `The owner reported that you did not collect this item${req.no_show_penalty ? ", and lowered your reputation score" : ""}. Your deposit was refunded.`}
+          </p>
+        )}
         {role === "owner" && req.status === "RETURNED_PENDING_REVIEW" && (
+          <div className="mt-3 rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-950">
+            <p>
+              {hasDeposit
+                ? `Check you really have the item back, then confirm it or report a problem. The borrower's deposit is released when you confirm, or automatically after ${OWNER_REVIEW_MAX_DAYS} days if you stay silent.`
+                : "Confirm the item is fine or report a problem. If you do neither within 3 days it completes automatically."}
+            </p>
+            {req.return_evidence_urls?.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {req.return_evidence_urls.map((u: string) => (
+                  <a key={u} href={imageSrc(u)} target="_blank" rel="noreferrer" className="block size-16 overflow-hidden rounded-lg ring-1 ring-ink/10">
+                    <img src={imageSrc(u)} alt="Return photo from the borrower" className="size-full object-cover" />
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {role === "borrower" && req.status === "RETURNED_PENDING_REVIEW" && (
           <p className="mt-3 rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-950">
-            Confirm the item is fine or report a problem. If you do neither within 3 days it completes automatically and the deposit goes back to the borrower.
+            {hasDeposit
+              ? "Waiting for the owner to confirm they have the item back. Your deposit is released then."
+              : "Waiting for the owner to confirm the return."}
           </p>
         )}
 
@@ -423,9 +529,15 @@ export default function DashboardPage() {
               <MessageCircle className="size-4" /> Chat
             </button>
           )}
-          {role === "borrower" && (req.status === "PENDING" || req.status === "APPROVED") && (
+          {role === "borrower" && borrowerCanCancel(req) && (
             <button disabled={busy} onClick={() => handleCancel(req.id)} className={btnGhost}>
               <X className="size-4" /> Cancel request
+            </button>
+          )}
+          {role === "borrower" && req.status === "APPROVED" && !hasUnpaidDeposit(req) && !req.borrower_confirmed_pickup_at && !req.pickup_denied_at && (
+            <button disabled={busy} onClick={() => handleReceived(req.id)} className={btnPrimary}>
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <PackageCheck className="size-4" />}
+              I received the item
             </button>
           )}
           {role === "borrower" && req.status === "APPROVED" && hasDeposit && !req.deposit_paid && (
@@ -444,7 +556,7 @@ export default function DashboardPage() {
             </button>
           )}
           {role === "borrower" && (req.status === "ACTIVE" || req.status === "OVERDUE") && (
-            <button disabled={busy} onClick={() => handleReturn(req.id)} className={btnPrimary}>
+            <button disabled={busy} onClick={() => openReturn(req)} className={btnPrimary}>
               {busy ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle className="size-4" />}
               Return item
             </button>
@@ -463,6 +575,22 @@ export default function DashboardPage() {
             <>
               <button disabled={busy} onClick={() => handleCancel(req.id)} className={btnGhost}>
                 <X className="size-4" /> Cancel
+              </button>
+              {claimPending(req) && (
+                <button disabled={busy} onClick={() => handleNotReceived(req.id)} className={btnGhost}>
+                  <X className="size-4" /> Not received
+                </button>
+              )}
+              <button
+                disabled={busy || claimPending(req) || Date.now() < noShowReportableFrom(req)}
+                onClick={() => {
+                  setPenalize(false);
+                  setNoShowFor(req);
+                }}
+                title={Date.now() < noShowReportableFrom(req) ? "Available a day after the pickup date has started" : undefined}
+                className="flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-red-700 ring-1 ring-red-200 transition hover:bg-red-50 disabled:opacity-50"
+              >
+                <AlertTriangle className="size-4" /> Report no-show
               </button>
               <button
                 disabled={busy || hasUnpaidDeposit(req)}
@@ -701,6 +829,69 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {/* Return the item: photos are required when a deposit is held */}
+      {returning && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-ink/50 p-4 backdrop-blur-sm" onClick={() => setReturning(null)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Return the item"
+            onClick={(e) => e.stopPropagation()}
+            className="rise max-h-[92dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-3xl bg-cream p-7 shadow-[0_40px_80px_-20px_rgba(11,42,34,0.6)]"
+          >
+            <div>
+              <h2 className="text-2xl font-extrabold tracking-tight">Return “{returning.resource.title}”</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Hand the item back to {returning.resource.owner.name} first, then confirm here. {returning.deposit_paid ? "Your deposit is released once they confirm they have it." : "They will confirm the return."}
+              </p>
+            </div>
+            <PhotoPicker state={returnPhotos} required={!!returning.deposit_paid} label="Photos of the item being handed back" />
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setReturning(null)} className={btnGhost}>Not yet</button>
+              <button
+                disabled={busyId === returning.id || (!!returning.deposit_paid && returnPhotos.photos.length === 0)}
+                onClick={submitReturn}
+                className={btnPrimary}
+              >
+                {busyId === returning.id ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle className="size-4" />} I returned it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Report a no-show: the penalty is the owner's explicit, optional choice */}
+      {noShowFor && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-ink/50 p-4 backdrop-blur-sm" onClick={() => setNoShowFor(null)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Report a no-show"
+            onClick={(e) => e.stopPropagation()}
+            className="rise w-full max-w-md rounded-3xl bg-cream p-7 shadow-[0_40px_80px_-20px_rgba(11,42,34,0.6)]"
+          >
+            <h2 className="text-2xl font-extrabold tracking-tight">Report a no-show?</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              {noShowFor.requester.name} did not collect &ldquo;{noShowFor.resource.title}&rdquo;. The request is cancelled, the item becomes available again and
+              {depositOf(noShowFor.security_deposit_amount) > 0 ? " their deposit is refunded in full." : " nothing else changes."}
+            </p>
+            <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl bg-white p-3 ring-1 ring-ink/10">
+              <input type="checkbox" checked={penalize} onChange={(e) => setPenalize(e.target.checked)} className="mt-1 size-4 accent-red-600" />
+              <span className="text-sm">
+                <span className="font-bold">Also lower their reputation score</span>
+                <span className="block text-slate-600">Optional. Leave this off and their score is not affected. They are told what you chose.</span>
+              </span>
+            </label>
+            <div className="mt-5 flex justify-end gap-3">
+              <button onClick={() => setNoShowFor(null)} className={btnGhost}>Not now</button>
+              <button onClick={submitNoShow} className="rounded-full bg-red-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-red-700">
+                Report no-show
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Open a case (either party) */}
       {openingCase && (
         <DisputeModal
@@ -750,7 +941,7 @@ export default function DashboardPage() {
           onClose={() => setReviewing(null)}
           onDone={() => {
             setReviewing(null);
-            setToast({ text: "Thanks! Your review was posted.", tone: "ok" });
+            setToast({ text: "Thanks! Your review is saved. It becomes visible once they review you back, or after 14 days.", tone: "ok" });
             qc.invalidateQueries({ queryKey: ["pending-reviews"] });
             qc.invalidateQueries({ queryKey: ["reputation"] });
           }}

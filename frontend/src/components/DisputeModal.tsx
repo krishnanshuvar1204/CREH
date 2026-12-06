@@ -35,12 +35,13 @@ export function usePhotos() {
   return { photos, error, add, remove, encode, full: photos.length >= MAX_PHOTOS };
 }
 
-export function PhotoPicker({ state }: { state: ReturnType<typeof usePhotos> }) {
+export function PhotoPicker({ state, required, label }: { state: ReturnType<typeof usePhotos>; required?: boolean; label?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   return (
     <div>
       <span className="mb-1.5 block text-sm font-semibold">
-        Photos or screenshots <span className="font-normal text-slate-500">(optional, up to {MAX_PHOTOS})</span>
+        {label ?? "Photos or screenshots"}{" "}
+        <span className="font-normal text-slate-500">({required ? "required" : "optional"}, up to {MAX_PHOTOS})</span>
       </span>
       <div className="flex flex-wrap gap-2">
         {state.photos.map((p) => (

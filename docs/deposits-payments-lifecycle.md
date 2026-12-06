@@ -26,7 +26,8 @@ This covers the change that moved the deposit to the owner's listing and fixed t
   - A PENDING request expires after 72 h.
   - An approved but unpaid request is cancelled after 48 h.
   - A paid but uncollected item (no-show) is cancelled and refunded after the pickup window.
-  - A return the owner never reviews auto-completes after 72 h and refunds the deposit.
+  - Both parties are warned before that cancellation, and the owner can report a no-show sooner (optionally lowering the borrower's reputation). See [no-show-and-pickup-reminders.md](no-show-and-pickup-reminders.md).
+  - A return the owner never reviews auto-completes and refunds the deposit: after 72 h when no deposit is held, but after 14 days (`OWNER_REVIEW_MAX_DAYS`, with reminders) when one is. See [high-risk-fixes.md](high-risk-fixes.md).
 - The owner can **claim a non-return** once a loan is 3+ days overdue.
 - The borrower can **report a problem** while holding the item.
 - Cases are two-sided: reason and up to 3 photos from the opener, a response with photos from the other side (48 h window), and an optional settlement. A settlement is a proposal of what percent of the deposit goes to the owner, and the other side accepts it. An accepted split closes the case without an admin.
@@ -127,8 +128,9 @@ Checked on a scratch PostGIS database: all four situations above (A, A2, B, C), 
 **Not run:** real Razorpay test keys or webhooks, any of the new screens in a browser, and your own dev database.
 
 **Not built:**
-- Reputation penalties for no-shows and non-returns.
-- Two-sided handover confirmation and condition photos.
+- Reputation penalties for non-returns. (No-show penalties exist now, owner opt-in only: see no-show-and-pickup-reminders.md.)
+- Condition photos. (Two-sided handover confirmation now exists: see handover-confirmation.md.)
+- A late claim by the owner after an auto-cancel (needs a delayed refund).
 - Calendar-style booking.
 - Private evidence images (uploads are still public URLs).
 - Automatic owner payouts.

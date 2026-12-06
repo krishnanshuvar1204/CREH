@@ -150,6 +150,7 @@ export const mockDisputes = (): AdminDispute[] => [
     admin_notes: null,
     raised_by: { id: 9001, name: "Alice", role: "owner" },
     request: { id: 9001, status: "DISPUTED", due_date: null, returned_at: now() },
+    item_returned: true,
     resource: { id: 101, title: "DeWalt Power Drill" },
     owner: { id: 9001, name: "Alice" },
     borrower: { id: 9010, name: "Demo Borrower" },
